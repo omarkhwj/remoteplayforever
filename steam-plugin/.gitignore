@@ -1,0 +1,7 @@
+/node_modules
+/dist
+/*.star
+/.millennium
+/.luarc.json
+/tsconfig.json
+.millennium/lsp/

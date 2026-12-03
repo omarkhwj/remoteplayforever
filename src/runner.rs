@@ -137,7 +137,17 @@ impl ActiveLaunch {
 
 /// Start `target` and open a Remote Play Together session for it.
 pub fn start_launch(target: &Path, args: &[String], inputs: GuestInputs) -> Result<ActiveLaunch> {
-    let target = clean_target_path(target);
+    start_planned_launch(
+        crate::library::LibraryGame::from_path(target.to_owned(), args.to_vec()),
+        inputs,
+    )
+}
+
+pub fn start_planned_launch(
+    game: crate::library::LibraryGame,
+    inputs: GuestInputs,
+) -> Result<ActiveLaunch> {
+    let target = &game.target;
     if !target.exists() {
         log(&format!(
             "Error: target executable does not exist: {:?}",
@@ -162,7 +172,8 @@ pub fn start_launch(target: &Path, args: &[String], inputs: GuestInputs) -> Resu
         );
     }
 
-    let plan = LaunchPlan::for_target(&target);
+    let plan = game.plan;
+    let args = &game.args;
     let game_name = target
         .file_stem()
         .and_then(|s| s.to_str())
@@ -175,9 +186,8 @@ pub fn start_launch(target: &Path, args: &[String], inputs: GuestInputs) -> Resu
 
     let (event_tx, events) = mpsc::channel();
     let (commands, command_rx) = mpsc::channel();
-    let args = args.to_vec();
     std::thread::spawn(move || {
-        if let Err(e) = run_launch(&target, &args, plan, inputs, &event_tx, &command_rx) {
+        if let Err(e) = run_launch(&game, inputs, &event_tx, &command_rx) {
             log(&format!("run_launch failed: {e:#}"));
             let _ = event_tx.send(HostEvent::Error(format!("{e:#}")));
         }
@@ -273,9 +283,16 @@ pub fn command_for(target: &Path) -> std::process::Command {
 
 /// Start a non-Steam game through the overlay launcher (see `overlay.rs`), which stays alive
 /// exactly as long as the game does.
-fn spawn_external(target: &Path, args: &[String]) -> Result<std::process::Child> {
+fn spawn_external(
+    target: &Path,
+    args: &[String],
+    start_dir: Option<&Path>,
+) -> Result<std::process::Child> {
     let exe = std::env::current_exe().context("current_exe")?;
     let mut command = std::process::Command::new(exe);
+    if let Some(dir) = start_dir {
+        command.arg("--overlay-start-dir").arg(dir);
+    }
     command
         .arg("--overlay-launch")
         .arg(NON_STEAM_SESSION_APPID.to_string())
@@ -300,18 +317,18 @@ fn spawn_external(target: &Path, args: &[String]) -> Result<std::process::Child>
 }
 
 fn run_launch(
-    target: &Path,
-    args: &[String],
-    plan: LaunchPlan,
+    game: &crate::library::LibraryGame,
     inputs: GuestInputs,
     events: &Sender<HostEvent>,
     commands: &Receiver<HostCommand>,
 ) -> Result<()> {
+    let (target, args, plan) = (&game.target, &game.args, game.plan);
     let status = |msg: String| {
         log(&msg);
         let _ = events.send(HostEvent::Status(msg));
     };
 
+    let native_overlay = game.native_overlay;
     let mut game = match plan {
         LaunchPlan::SteamApp { appid } => {
             if crate::steam::running_appid() != appid {
@@ -348,7 +365,7 @@ fn run_launch(
                 tr("Starting", "Uruchamianie"),
                 target.display()
             ));
-            let child = spawn_external(target, args)?;
+            let child = spawn_external(target, args, game.start_dir.as_deref())?;
             log(&format!("Child process spawned, PID: {}", child.id()));
             Game::Child {
                 child,
@@ -369,7 +386,11 @@ fn run_launch(
         return Ok(());
     }
 
-    let mut session = Session::start(plan.session_appid(), plan.desktop_stream(), inputs)?;
+    let mut session = if native_overlay {
+        Session::start_for_overlay(plan.session_appid(), plan.desktop_stream(), inputs)?
+    } else {
+        Session::start(plan.session_appid(), plan.desktop_stream(), inputs)?
+    };
     loop {
         loop {
             match session.events.try_recv() {

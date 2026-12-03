@@ -1,0 +1,13 @@
+RemotePlayForever for Steam | Windows x64 prerelease
+Built on KayZedd's RemotePlayForever (https://github.com/KayZedd/remoteplayforever).
+
+This manual package targets Millennium v3.7.0-beta.2. The plugin is a development build.
+
+1. Exit Steam. Extract this ZIP.
+2. Copy com.remoteplayforever.overlay.star to millennium\plugins in your Steam folder.
+3. Create %LOCALAPPDATA%\RemotePlayForever\overlay if needed. Copy remoteplayforever.exe there.
+4. Start Steam and enable RemotePlayForever Overlay in Millennium.
+5. Open a game's Library page. Click the RPT icon beside Play to host.
+
+To update, exit Steam and replace both files together.
+To uninstall, exit Steam and remove the two files you copied.

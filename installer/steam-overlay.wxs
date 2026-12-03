@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RemotePlayForever for Steam" Language="1033" Version="$(var.Version)"
+           Manufacturer="RemotePlayForever" UpgradeCode="36210327-4216-4D58-BBA6-ADBC87CEFA9E">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer RPF for Steam is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="STEAMROOT" Secure="yes">
+      <RegistrySearch Id="FindSteamRoot" Root="HKCU" Key="Software\Valve\Steam" Name="SteamPath" Type="directory" />
+    </Property>
+    <Property Id="STEAMEXE" Secure="yes">
+      <RegistrySearch Id="FindSteamForExe" Root="HKCU" Key="Software\Valve\Steam" Name="SteamPath" Type="directory">
+        <FileSearch Name="steam.exe" />
+      </RegistrySearch>
+    </Property>
+    <Property Id="BOOTSTRAP" Secure="yes">
+      <RegistrySearch Id="FindSteamForBootstrap" Root="HKCU" Key="Software\Valve\Steam" Name="SteamPath" Type="directory">
+        <FileSearch Name="wsock32.dll" />
+      </RegistrySearch>
+    </Property>
+    <Property Id="MILLENNIUMCORE" Secure="yes">
+      <RegistrySearch Id="FindSteamForCore" Root="HKCU" Key="Software\Valve\Steam" Name="SteamPath" Type="directory">
+        <DirectorySearch Id="FindMillenniumLib" Path="millennium\lib" Depth="0">
+          <FileSearch Name="millennium.dll" />
+        </DirectorySearch>
+      </RegistrySearch>
+    </Property>
+    <Condition Message="Install and start Steam once using this Windows account, then run Setup again.">
+      Installed OR (STEAMROOT AND STEAMEXE)
+    </Condition>
+    <Condition Message="Steam has a partial or conflicting Millennium installation. Repair Millennium before installing RPF.">
+      Installed OR (BOOTSTRAP AND MILLENNIUMCORE) OR (NOT BOOTSTRAP AND NOT MILLENNIUMCORE)
+    </Condition>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="RpfDir" Name="RemotePlayForever">
+          <Directory Id="HelperDir" Name="overlay">
+            <Component Id="Helper" Guid="A118912E-4F71-492B-BA27-E7EB322EA126">
+              <RegistryValue Root="HKCU" Key="Software\RemotePlayForever\Overlay" Name="Helper" Value="1" Type="integer" KeyPath="yes" />
+              <RemoveFolder Id="RemoveHelperDir" Directory="HelperDir" On="uninstall" />
+              <RemoveFolder Id="RemoveRpfDir" Directory="RpfDir" On="uninstall" />
+              <File Id="RpfExe" Source="$(var.Helper)" Name="remoteplayforever.exe" />
+            </Component>
+            <Component Id="Notices" Guid="AF7AA1F3-1BE8-4356-97AD-4A8C52B8881E">
+              <RegistryValue Root="HKCU" Key="Software\RemotePlayForever\Overlay" Name="Notices" Value="1" Type="integer" KeyPath="yes" />
+              <File Id="RpfLicense" Source="$(var.RpfLicense)" Name="RPF-LICENSE.txt" />
+              <File Id="RuntimeLicense" Source="$(var.RuntimeLicense)" Name="Millennium-LICENSE.txt" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="STEAMROOT" Name="Steam">
+        <Directory Id="RuntimeDir" Name="millennium">
+          <Directory Id="PluginDir" Name="plugins">
+            <Component Id="Plugin" Guid="AD17104E-7A97-4F48-9742-FB96D210E318">
+              <File Id="RpfStar" Name="com.remoteplayforever.overlay.star" Source="$(var.Plugin)" KeyPath="yes" />
+            </Component>
+          </Directory>
+          <Directory Id="RuntimeBin" Name="bin" />
+          <Directory Id="RuntimeLib" Name="lib" />
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Overlay" Title="RemotePlayForever" Level="1">
+      <ComponentRef Id="Helper" /><ComponentRef Id="Plugin" /><ComponentRef Id="Notices" />
+      <ComponentGroupRef Id="BundledMillennium" />
+    </Feature>
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.SetupNotes)" />
+  </Product>
+</Wix>

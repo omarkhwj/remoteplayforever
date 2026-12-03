@@ -239,6 +239,7 @@ struct Host {
     guests: Vec<Guest>,
     max_invited_guest: u32,
     want: GuestInputs,
+    native_overlay: bool,
     guest_connected: bool,
     overlay_refreshed: bool,
     bitrate_override: Option<BitrateOverride>,
@@ -454,6 +455,7 @@ impl Host {
                 guests: Vec::new(),
                 max_invited_guest: 0,
                 want: inputs,
+                native_overlay: false,
                 guest_connected: false,
                 overlay_refreshed: false,
                 bitrate_override: None,
@@ -637,7 +639,7 @@ impl Host {
         }
         self.discover_guests(payload);
         if CB_MEMBERSHIP.contains(&id) {
-            let refresh = !self.overlay_refreshed;
+            let refresh = !self.native_overlay && !self.overlay_refreshed;
             self.publish_group(refresh);
         }
     }
@@ -704,6 +706,11 @@ impl Host {
     /// Same effect as the keyboard/mouse/controller icons in the overlay. Re-applied on a
     /// heartbeat because Steam resets these on its own.
     fn apply_inputs(&self) {
+        // The native player row owns each guest's permissions in overlay sessions.
+        // Writing the standalone host defaults here undoes changes made in Steam.
+        if self.native_overlay {
+            return;
+        }
         let group = self.group();
         if group == 0 {
             return;
@@ -916,6 +923,7 @@ pub fn run_host(
     desktop_stream: bool,
     inputs: GuestInputs,
     config: &crate::config::Config,
+    invite_from_overlay: bool,
 ) -> i32 {
     log(&format!(
         "rpt: host starting appid={appid} desktop_stream={desktop_stream} inputs={inputs:?}"
@@ -932,6 +940,17 @@ pub fn run_host(
         }
     };
 
+    host.native_overlay = invite_from_overlay;
+    if appid == 0 && invite_from_overlay && host.group() != 0 {
+        emit(HostEvent::Error(
+            tr(
+                "A desktop Remote Play Together group is already running.",
+                "Grupa pulpitu Remote Play Together jest już aktywna.",
+            )
+            .into(),
+        ));
+        return 5;
+    }
     if let Err(e) = host.apply_stream_settings(config.stream_bitrate_mbps) {
         log(&format!("rpt: warning: could not apply host bitrate: {e}"));
         status(tr(
@@ -973,19 +992,100 @@ pub fn run_host(
     };
     log(&format!("rpt: group {group} live"));
 
-    status(tr(
-        "Creating the invite link...",
-        "Tworzenie linku zaproszenia...",
-    ));
-    host.add_guest_link();
-    host.show_overlay();
-    emit(HostEvent::Ready);
+    if invite_from_overlay {
+        host.publish_group(false);
+    } else {
+        status(tr(
+            "Creating the invite link...",
+            "Tworzenie linku zaproszenia...",
+        ));
+        host.add_guest_link();
+        host.show_overlay();
+    }
+    emit(HostEvent::Ready { group_id: group });
 
     host.run(commands, config);
 
     status(tr("Ending the session...", "Kończenie sesji..."));
     host.teardown();
     emit(HostEvent::Stopped);
+    0
+}
+
+/// Reopen the native controls without starting another session.
+pub fn show_host_overlay(appid: u32) -> anyhow::Result<()> {
+    let inputs = GuestInputs {
+        keyboard: false,
+        mouse: false,
+        controller: false,
+    };
+    let host = Host::attach(appid, false, inputs).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(host.group() != 0, "No active Remote Play Together group");
+    host.show_overlay();
+    Ok(())
+}
+
+/// Compare the host group with the group Steam exposes to this game's overlay.
+pub fn inspect_overlay_group(appid: u32, pid: u32) -> i32 {
+    let inputs = GuestInputs {
+        keyboard: false,
+        mouse: false,
+        controller: false,
+    };
+    match Host::attach(appid, false, inputs) {
+        Ok(host) => {
+            let method = "GetRemotePlayTogetherGroupIDForOverlayPID";
+            if host.method(method).is_none() {
+                emit(HostEvent::Error(unsupported(method)));
+                return 3;
+            }
+            status(format!(
+                "AppID {appid}: host group={}, overlay PID {pid} group={}",
+                host.group(),
+                host.call_u32_u32(method, pid)
+            ));
+            0
+        }
+        Err(error) => {
+            emit(HostEvent::Error(error));
+            3
+        }
+    }
+}
+
+/// Reissue only the controller permission for an already connected guest.
+pub fn enable_guest_controller(appid: u32, steam_id: u64, guest_id: u64) -> i32 {
+    let inputs = GuestInputs {
+        keyboard: false,
+        mouse: false,
+        controller: true,
+    };
+    let result = Host::attach(appid, false, inputs).and_then(|host| {
+        let group_id = host.group();
+        let guest_id = u32::try_from(guest_id).map_err(|_| "Invalid guest ID")?;
+        if group_id == 0 || steam_id == 0 || guest_id == 0 {
+            return Err("No matching live group or guest".into());
+        }
+        let name = "SetPerUserControllerInputEnabled";
+        let method = host.method(name).ok_or_else(|| unsupported(name))?;
+        let player = RemotePlayPlayer {
+            steam_id,
+            guest_id,
+            group_id,
+            ..Default::default()
+        };
+        let set: unsafe extern "C" fn(*mut c_void, *const RemotePlayPlayer, u8) =
+            unsafe { std::mem::transmute(method) };
+        unsafe { set(host.rcm, &player, 1) };
+        status(format!(
+            "Requested controller enabled for group {group_id}, guest {guest_id}"
+        ));
+        Ok(())
+    });
+    if let Err(error) = result {
+        emit(HostEvent::Error(error));
+        return 3;
+    }
     0
 }
 

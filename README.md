@@ -1,222 +1,111 @@
-<div align="center">
+# RemotePlayForever for Steam — Remote Play Together for non-Steam games
 
-# RemotePlayForever
+Play local multiplayer games online with friends using **Steam Remote Play Together**, even if the Steam store page doesn’t list Remote Play Together support. You can also host non-Steam games and emulators by adding their Windows executable to your Steam Library. Click the RPT icon beside **Play**, then invite friends through the Steam overlay. Only the host installs RPF and runs the game.
 
-**Steam Remote Play Together for any game.**<br>
-Emulators, GOG, Epic, non-Steam games and Steam games that never enabled it.
+If you’re looking for an **open-source alternative to Parsec for couch co-op**, RPF lets you host through Steam and share guest controllers. The RPF plugin and helper are MIT-licensed. Steam provides the streaming service. Choose a game with a local multiplayer mode so your guests can join as additional players.
 
-[![Release](https://img.shields.io/github/v/release/KayZedd/remoteplayforever?color=blue)](https://github.com/KayZedd/remoteplayforever/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/KayZedd/remoteplayforever/total?color=brightgreen)](https://github.com/KayZedd/remoteplayforever/releases)
-[![CI](https://github.com/KayZedd/remoteplayforever/actions/workflows/ci.yml/badge.svg)](https://github.com/KayZedd/remoteplayforever/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#limitations)
+This Windows x64 fork is built on **[RemotePlayForever by Kacper Zastocki (KayZedd)](https://github.com/KayZedd/remoteplayforever)**. KayZedd’s project provides the session hosting, guest invites and input support. This fork brings that workflow into Steam’s Library and overlay through a Millennium plugin. RPF runs in the background.
 
-### [⬇ Download the installer](https://github.com/KayZedd/remoteplayforever/releases/latest)
+**[Download the Windows installer (.msi) · prerelease](https://github.com/omarkhwj/remoteplayforever/releases/download/steam-0.1.1-preview/RemotePlayForever-for-Steam-0.1.1-preview-x64.msi)**
 
-English | [Polski](README.pl.md)
+[Manual install for Millennium users](#manual-install) · [Build from source](#build-from-source)
 
-<img src="docs/img/launch.png" alt="RemotePlayForever: Launch tab with a Steam game selected" width="720">
+## What RPF adds to Remote Play Together
 
-</div>
+- **Guest controller motion.** RPF forwards motion data through Cemuhook UDP so a compatible emulator on the host can use a guest’s tilt and gyro input.
+- **Steam and non-Steam games.** Upstream RPF makes it possible to host installed Steam titles and Windows executable shortcuts, even when the game has no official RPT support. This fork adds the launch button to the Steam Library.
+- **Host upload limit per guest.** Set a bitrate cap in Steam so several guests can share your upload bandwidth. The limit applies for the RPF session, and Steam’s previous setting returns when it ends.
 
-Pick a game, press launch, send the link. Your friend joins from Steam or the free **Steam Link** app (PC, Mac, Linux, Android, iOS, TV) and needs neither the game nor a fast computer.
+## Install on the Windows host
 
-- **No donor game.** Nothing to own, nothing to configure in Steam.
-- **Nothing is changed in the game's folder.**
-- **Guest controllers work** in non-Steam games too, through Steam's own overlay and Steam Input.
-- **Built to survive Steam updates.** Steam's internal methods are found by name at runtime, not by hardcoded offsets.
-- **One click per extra guest.** Live switches for each guest's keyboard, mouse and controller.
-- English and Polish interface.
+**First install:** use the MSI above. **Already using Millennium?** The [manual ZIP](#manual-install) includes the plugin and the matching Windows helper. This preview is distributed through GitHub.
 
-## Works with
+1. Start Steam once and sign in on the Windows account you’ll use to host. Exit Steam completely.
+2. Run the **RemotePlayForever for Steam** MSI. It installs the plugin and its matching helper for the host account and includes Millennium v3.7.0-beta.2 for fresh installations. If Millennium is already present, Setup reuses it. That version is the preview’s tested target.
+3. Reopen Steam. In Millennium’s plugin list, enable **RemotePlayForever Overlay** if needed. Open a locally installed game’s Library page and look for the RPT icon beside **Play**.
 
-| Source | For example | Guests see |
-|---|---|---|
-| Emulators | Ryujinx, Yuzu forks, RetroArch, PCSX2, Dolphin, Cemu | Your desktop |
-| GOG, Epic, itch.io, standalone `.exe` | anything you can start from an `.exe` | Your desktop |
-| Steam games without Remote Play Together | any installed Steam game | The game window |
-| Steam games with Remote Play Together | works too, with the extra guest and input controls | The game window |
+**Preview status.** The MSI and plugin are unsigned development builds. Installation and plugin activation with default trust settings on a fresh Windows machine are still awaiting verification. Steam client updates can also affect the Library or overlay integration.
 
-Anything that starts from an `.exe` can be launched. Titles people actually played are in the [compatibility list](docs/COMPATIBILITY.md). Played something? [Report it](https://github.com/KayZedd/remoteplayforever/issues/new?template=game_report.yml).
+On the test host, the Library sometimes displayed “Steam could not confirm that Remote Play Together started” after a successful 480 launch. If the game opened, check the in-game RPT window before launching a second time.
 
-## Quick start
+To uninstall, exit Steam and remove **RemotePlayForever for Steam** from Windows **Settings → Apps → Installed apps**. The shared Millennium runtime stays installed.
 
-1. Start **Steam** and sign in.
-2. [Install](https://github.com/KayZedd/remoteplayforever/releases/latest) and run **RemotePlayForever**. Prefer no install? Grab `remoteplayforever-X.Y.Z-portable.exe` from the same page and run it from anywhere (no Start menu shortcut or right-click entry).
-3. On the **Launch** tab pick the game's `.exe` (or pick a title on the **Steam games** tab) and press **Launch with Remote Play Together**.
-4. A few seconds later the **guest link** is on your clipboard. Send it to a friend.
-5. Close the game or press **End session** to disconnect the guests.
+## How to use Steam Remote Play Together with unsupported games
 
-The session card shows the link, an **Another guest** button (one link is for one person) and live switches for the guests' keyboard, mouse and controller.
+1. Select a game in your Library. For an emulator or standalone game, add its Windows executable through **Games → Add a Non-Steam Game to My Library** first. You can set the shortcut’s arguments and working directory in its properties.
+2. Click **Launch with Remote Play Together** beside **Play**. Regular **Play** still launches the game normally.
 
-You can also drag the game's `.exe` onto the window, or press Enter in the path field.
+![Lichii’s Steam Library page with the Remote Play Together icon beside Play](docs/img/steam-rpt-launch.png)
 
-Language (follows Windows on first start), default guest permissions, clipboard behaviour and the update check are on the **Settings** tab. The update check is one anonymous request to github.com on start and can be switched off.
+3. Press **Shift+Tab** and select the **Remote Play Together** tile in the bottom toolbar.
+   **Using Lichii?** If Shift+Tab does nothing in the emulator’s game list, launch a game inside Lichii, wait until it starts rendering, then press **Shift+Tab** again.
+4. Choose **Invite a Friend** to invite someone from your Steam friends list, or **Invite a Guest** to share a link. Close the game to end the session.
 
-Under **Settings > Streaming**, set the host bitrate per guest. The default **0** keeps Steam's current setting. RPF applies a positive limit before invites and restores the previous saved Steam value at session end. If the helper is interrupted, RPF retries restoration the next time you host. Each guest sets their codec preference on their own device under **Steam > Settings > Remote Play > Advanced Client Options**.
+![Steam’s Remote Play Together window in Lichii, showing Invite a Friend and Invite a Guest](docs/img/lichii-rpt-overlay.png)
 
-<details>
-<summary><b>More screenshots</b></summary>
-<br>
+### What gets shared
 
-| Steam games | Built-in guide | Settings |
-|---|---|---|
-| <img src="docs/img/steam-games.png" alt="Steam games tab" width="280"> | <img src="docs/img/guide.png" alt="Guide tab" width="280"> | <img src="docs/img/settings.png" alt="Settings tab" width="280"> |
+| Game launched from the Library | Hosting profile | What guests see |
+| --- | --- | --- |
+| Installed Steam game | The game’s own Steam AppID | The game window |
+| Non-Steam Windows executable shortcut | Spacewar (AppID 480) | Desktop capture, including other windows you switch to |
 
-</details>
+If Steam shows a guest controller moving but the shortcut game ignores it, open the host overlay’s controller settings **after the guest joins**. Select the guest controller, apply the **Gamepad** template, then return to the game. The Spacewar layout can map buttons differently from a generic gamepad.
 
-## FAQ
+### Host settings
 
-**Does my friend need the game?** No. They need a Steam account or the free Steam Link app. The game runs on your PC and is streamed to them.
+**Host bitrate per guest.** On the host, open **Steam → Settings → Remote Play**. Under the advanced host options, find **RPT host bitrate per guest**, enter a limit in Mbps, and click **Save**. Use `50` for a 50 Mbps cap per guest or `0` to keep Steam’s setting. The limit applies to the next RPF session.
 
-**Is it safe? Will I get banned?** The app does not read or write game memory and does not touch the game's files. For non-Steam games it loads Steam's own `GameOverlayRenderer64.dll`, the same overlay Steam puts into every game it starts. Games with kernel anti-cheat (EAC, BattlEye, Vanguard) may still object to an unusual launch, so do not use it with competitive online games. No guarantees: it relies on undocumented Steam internals.
+**Known prerelease issue:** The bitrate control in the in-game RPT window is unreliable and may be missing. Steam Settings is the supported way to change the limit.
 
-**Why does my antivirus complain?** The app attaches to Steam and loads the overlay module into another process, which some heuristic engines flag. Releases after 0.1.0 are built by [GitHub Actions](.github/workflows/release.yml) from the tagged commit and carries a build provenance attestation and SHA-256 checksums, see [Verifying a download](#verifying-a-download).
+![Steam Remote Play settings showing the RPT host bitrate per guest field and Save button above Advanced Client Options](docs/img/rpt-host-bitrate.png)
 
-**Windows says "Windows protected your PC" (SmartScreen).** Releases are not code-signed yet, so a fresh download is unknown to SmartScreen. Verify the file ([Verifying a download](#verifying-a-download)), then **More info**, **Run anyway**. See [SECURITY.md](SECURITY.md).
+- **Motion** on the host’s input row forwards guest controller motion for the current session. It applies to all guests. Each guest selects their own codec preference on their device under **Steam → Settings → Remote Play → Advanced Client Options**.
 
-**The guest's controller does nothing in a non-Steam game.** See [Controller ignored by a non-Steam game?](#controller-ignored-by-a-non-steam-game) below. One-time setup in Shift+Tab.
+## Manual install
 
-**Steam Deck / Linux / macOS host?** No. The host must be Windows x64. Guests can use any platform.
+Use the [manual ZIP](https://github.com/omarkhwj/remoteplayforever/releases/download/steam-0.1.1-preview/RemotePlayForever-for-Steam-0.1.1-preview-x64-manual.zip) if you already run Millennium. It contains the same plugin and helper as the MSI.
 
-**Something broke after a Steam update.** [Open an issue](https://github.com/KayZedd/remoteplayforever/issues/new?template=bug_report.yml) with `%LOCALAPPDATA%\RemotePlayForever\launch.log` attached.
+1. Exit Steam and extract the ZIP to a temporary folder.
+2. Copy `com.remoteplayforever.overlay.star` to the `millennium\plugins` directory inside your Steam installation.
+3. Open `%LOCALAPPDATA%` in File Explorer. Create the `RemotePlayForever\overlay` subfolder if needed and copy `remoteplayforever.exe` there.
+4. Reopen Steam and enable **RemotePlayForever Overlay** in Millennium.
 
-## How it works
+For a manual upgrade, exit Steam and replace both files together. For a manual uninstall, exit Steam and remove those two files. The helper starts automatically when the plugin needs it.
 
-The app attaches to the running, signed-in Steam client through `steamclient64.dll` and calls its internal `IClientRemoteClientManager`, the same interface the Steam overlay uses for "Invite to Remote Play Together":
+## Build from source
 
-1. `BCreateRemotePlayGroup(AppID)` creates a Remote Play Together group for the game.
-2. `BCreateRemotePlayInviteAndSession` creates a guest slot and returns the **invite link**.
-3. `SetPerUser{Keyboard,Mouse,Controller}InputEnabled` grants input to guests.
-4. `DisbandRemotePlayTogetherGroup` disconnects the guests when the game exits.
-
-Two launch modes, chosen automatically:
-
-| Game | How it starts | Session AppID | Guests see |
-|---|---|---|---|
-| Installed Steam game | Steam launches it under **its own AppID** (license, DRM and overlay behave as usual) | The game's AppID | The game window |
-| Non-Steam game | From its `.exe`, with the **Steam overlay** (Shift+Tab, Steam Input, guest controllers) | `480`, used only as a label; nothing is installed | **Your whole desktop** |
-
-> With a non-Steam game guests see your whole desktop. Close private windows before sending the link.
-
-### The overlay in a non-Steam game
-
-Steam only puts its overlay into games it launches itself, but the overlay library follows child processes on its own. A small windowless launcher (`remoteplayforever.exe --overlay-launch`, [src/overlay.rs](src/overlay.rs)) loads Steam's own `GameOverlayRenderer64.dll`, sets `SteamGameId` and `SteamOverlayGameId` to `480` and only then starts the game. Steam registers the game's process and window under that id, which is what makes Steam Input and guest controllers work.
-
-### Surviving Steam updates
-
-The interface is undocumented and the order of its methods shifts between client builds, so the app **never calls by index**. Every client method is an IPC stub that references its own name as a string; at startup the app builds a `name -> index` map from them (`scan_vtable_names` in [src/rpt.rs](src/rpt.rs)). If a method it needs is gone, the session reports an error instead of guessing.
-
-The session runs in a separate helper process (`remoteplayforever.exe --host-session`), so a bad call into Steam's internals cannot take the window down.
-
-## Guests
-
-- They open the link in Steam or in the **Steam Link** app (Windows, macOS, Linux, Android, iOS, Android TV).
-- They get the keyboard and mouse, and a controller when the game supports one (setting **Guest controller**: automatic / on / off).
-- The stream's frame limit is set by the guest: Steam -> Settings -> Remote Play -> advanced client options -> **Framerate limit** (up to 240 FPS). The host cannot raise it.
-
-### Guest motion for emulators
-
-Toggle **Motion** under **Guests may use** during a session, or enable **Forward guest motion (Cemuhook UDP)** in Settings as the default. Motion is forwarded while controller input is allowed. Set the emulator to the same local IPv4 address and port (default: 127.0.0.1:26760). Remote controllers use their Steam gamepad slots 0 through 3. Bind motion for each player in the emulator. Both the portable EXE and the installer use Steam Input from the host’s Steam installation.
-
-### Controller ignored by a non-Steam game?
-
-A non-Steam game is registered under id `480` (Spacewar), and Steam Input has its own layouts for that id: Spacewar's action set for Xbox controllers, an empty one for DualSense. Neither behaves like a plain gamepad, so the game sees no input. Once:
-
-1. In the game press **Shift+Tab** and open **Controller settings**.
-2. For **every** controller tab (yours and each guest's) choose a layout from the **Gamepad** template.
-
-Steam remembers the choice per controller type. Guest controllers appear in that list only after the guest has joined.
-
-## Command line
-
-```bash
-# Open the window and launch a game with a session right away
-remoteplayforever.exe --run "C:\Games\MyGame\game.exe"
-
-# Same in the console, no window (blocks until the game closes, prints the link)
-remoteplayforever.exe --cli --run "C:\Games\MyGame\game.exe"
-
-# Extra arguments for the game
-remoteplayforever.exe --run "C:\Emulators\yuzu.exe" --args "-f" "-g" "C:\Roms\game.nsp"
-
-# Console menu
-remoteplayforever.exe --cli
-
-# List installed Steam games
-remoteplayforever.exe --list-games
-```
-
-## Verifying a download
-
-Releases after 0.1.0 are built by GitHub Actions and every `.exe` carries a build provenance attestation. Check it with the [GitHub CLI](https://cli.github.com/):
-
-```bash
-gh attestation verify RemotePlayForever-Setup-X.Y.Z.exe --repo KayZedd/remoteplayforever
-```
-
-Or compare the SHA-256 against `SHA256SUMS.txt` from the same release:
+On Windows x64, install stable Rust with the MSVC toolchain, Visual Studio C++ Build Tools and Windows SDK, Node.js with npm, and Python 3.11 or newer. From a checkout of this fork’s Steam integration branch, run in PowerShell:
 
 ```powershell
-Get-FileHash .\RemotePlayForever-Setup-X.Y.Z.exe -Algorithm SHA256
+cargo test --locked
+cargo build --release --locked
+npm --prefix steam-plugin ci
+npm --prefix steam-plugin run build
 ```
 
-## Limitations
+This produces `target\release\remoteplayforever.exe` and `steam-plugin\rpf-overlay.star`. Use the manual install steps above, renaming the plugin to `com.remoteplayforever.overlay.star`. To check the UI integration against your installed desktop Steam client without launching a game:
 
-- Windows x64 with a running, signed-in Steam client.
-- A non-Steam game is shared as the **whole desktop**, not a single window.
-- For a Steam game the app starts the game's default launch option. Picking another `.exe` from its folder (a mod loader, say) still starts the game through Steam.
-- It relies on Steam internals. A large client update may need a new release. Each session is logged to `%LOCALAPPDATA%\RemotePlayForever\launch.log`.
-- Antivirus false positives are possible, see the [FAQ](#faq).
-- Not affiliated with Valve. Use at your own risk.
-
-### For maintainers: when Valve changes a signature
-
-Method names resolve on their own, but **arguments** can change (`BCreateRemotePlayGroup` and `GetLocalRemotePlayTogetherGroupID` started taking the AppID at some point). Every client method is an IPC stub that serializes its arguments in order, so a disassembly shows the size of each argument and of the return value. The real call order is also visible in Steam's own interface code, `Steam\steamui\*.js` (`SteamClient.RemotePlay.*`).
-
-## Building
-
-Rust 1.85+ (edition 2024):
-
-```bash
-git clone https://github.com/KayZedd/remoteplayforever.git
-cd remoteplayforever
-cargo test
-cargo build --release
+```powershell
+python steam-plugin/verify_hooks.py "C:/Program Files (x86)/Steam/steamui"
 ```
 
-The binary is `target\release\remoteplayforever.exe`. For an installer (Inno Setup 6): `./build_installer.ps1`.
+To package both downloads, extract the [WiX 3.14.1 binaries](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm) into `tools\wix`. Place the [Millennium Windows x86_64 ZIP](https://github.com/SteamClientHomebrew/Millennium/releases/tag/v3.7.0-beta.2) under `tools`. The corresponding [MIT notice](installer/Millennium-LICENSE.md) ships with the installer.
 
-Layout:
-
-| File | Role |
-|---|---|
-| [src/rpt.rs](src/rpt.rs) | Session host: Steam client attachment, group, invites, guest input |
-| [src/overlay.rs](src/overlay.rs) | Launcher that starts a non-Steam game with the Steam overlay |
-| [src/session.rs](src/session.rs) | Line protocol between the app and the session host |
-| [src/runner.rs](src/runner.rs) | Launch plan and the game + session lifecycle |
-| [src/update.rs](src/update.rs) | "New version" lookup against GitHub releases |
-| [src/gui.rs](src/gui.rs), [src/ui.rs](src/ui.rs) | Window and console interfaces |
-| [src/i18n.rs](src/i18n.rs) | Interface language |
-
-### CI and releases
-
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): every push to `master` and every PR runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` and a release build on `windows-latest`. The `.exe` is attached to the run as an artifact.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml): pushing a tag `vX.Y.Z` builds the installer and publishes a GitHub release with the installer, the bare `.exe` and `SHA256SUMS.txt`, plus a build provenance attestation for each `.exe`. The tag must match `version` in `Cargo.toml` and `MyAppVersion` in `installer/installer.iss`, otherwise the job fails.
-
-```bash
-git tag vX.Y.Z && git push origin vX.Y.Z
+```powershell
+python installer/build_steam_overlay.py --wix tools/wix `
+  --runtime tools/millennium-v3.7.0-beta.2-windows-x86_64.zip `
+  --helper target/release/remoteplayforever.exe --plugin steam-plugin/rpf-overlay.star
 ```
 
-## Credits
+The builder checks the runtime archive’s SHA-256 digest and writes the MSI, manual ZIP and `SHA256SUMS.txt` to `dist\`. To verify a download, compare its `Get-FileHash -Algorithm SHA256` result with the corresponding entry in the prerelease checksums.
 
-- [RemotePlayWhatever](https://github.com/m4dEngi/RemotePlayWhatever) by m4dEngi: the original technique.
-- [RemotePlayForge](https://github.com/okabeeer/RemotePlayForge) by okabeeer (MIT): resolving methods by name and the group -> invite -> input sequence.
+## Credits and license
 
-## Support the project
+**Development disclosure.** Omar ([@omarkhwj](https://github.com/omarkhwj)) maintains this fork, designed the in-Steam hosting workflow, and tested it with remote guests and physical controllers. Development was AI-assisted. Codex wrote substantial portions of the Millennium integration, packaging, and documentation. The underlying RemotePlayForever project is credited separately below.
 
-If it saved you buying a second copy of a game, a ⭐ helps other people find it. Bug reports and [compatibility reports](https://github.com/KayZedd/remoteplayforever/issues/new?template=game_report.yml) help even more.
+- **[KayZedd’s RemotePlayForever](https://github.com/KayZedd/remoteplayforever)** is the upstream project and the foundation of this fork. The original standalone app is available there.
+- Upstream credits [m4dEngi’s RemotePlayWhatever](https://github.com/m4dEngi/RemotePlayWhatever) for the original technique and [okabeeer’s RemotePlayForge](https://github.com/okabeeer/RemotePlayForge) for session creation and Steam method resolution.
+- [Project Millennium](https://github.com/SteamClientHomebrew/Millennium) provides the Steam plugin runtime. Steam and Remote Play Together are Valve trademarks. This is an independent project.
 
-## License
-
-[MIT](LICENSE). "Steam" and "Remote Play Together" are trademarks of Valve Corporation.
+[MIT license](LICENSE).

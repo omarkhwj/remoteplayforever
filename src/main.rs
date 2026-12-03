@@ -5,12 +5,14 @@ mod config;
 mod gui;
 mod i18n;
 mod installer;
+mod library;
 mod motion;
 mod overlay;
 mod rpt;
 mod runner;
 mod session;
 mod steam;
+mod steam_overlay_bridge;
 mod ui;
 mod update;
 
@@ -25,6 +27,21 @@ use std::path::PathBuf;
     version
 )]
 struct Cli {
+    #[arg(long, hide = true, num_args = 2)]
+    steam_overlay_action: Vec<String>,
+
+    #[arg(long, hide = true)]
+    steam_overlay_host: Option<u32>,
+
+    #[arg(long, hide = true)]
+    library_dispatch: Option<u32>,
+    #[arg(long, hide = true)]
+    library_attempt: Option<String>,
+    #[arg(long, hide = true)]
+    library_launch: Option<u32>,
+    #[arg(long, hide = true, requires = "overlay_launch")]
+    overlay_start_dir: Option<PathBuf>,
+
     /// Game executable to launch with a Remote Play Together session
     #[arg(short, long)]
     run: Option<PathBuf>,
@@ -48,6 +65,16 @@ struct Cli {
     #[arg(long, hide = true, value_name = "APPID")]
     host_session: Option<u32>,
 
+    #[arg(long, hide = true, requires = "host_session")]
+    inspect_overlay_pid: Option<u32>,
+
+    /// Open Steam's host controls for a running Remote Play Together group.
+    #[arg(long, hide = true, requires = "host_session")]
+    show_host_overlay: bool,
+
+    #[arg(long, hide = true, requires = "host_session", num_args = 2)]
+    enable_guest_controller: Vec<u64>,
+
     /// Internal: start a non-Steam game with the Steam overlay under the given game id
     #[arg(long, hide = true, value_name = "GAMEID")]
     overlay_launch: Option<u32>,
@@ -55,6 +82,9 @@ struct Cli {
     /// Internal (session host): stream the desktop instead of the game window
     #[arg(long, hide = true)]
     desktop_stream: bool,
+
+    #[arg(long, hide = true, requires = "host_session")]
+    invite_from_overlay: bool,
 
     /// Internal (session host): guests start without the keyboard
     #[arg(long, hide = true)]
@@ -105,12 +135,69 @@ fn main() -> Result<()> {
         }
     };
 
+    if let Some(id) = cli.library_dispatch {
+        // The windowless worker owns the session after the library action returns.
+        let result = (|| -> Result<()> {
+            use std::io::{BufRead, BufReader};
+            use std::process::{Command, Stdio};
+            let mut cmd = Command::new(std::env::current_exe()?);
+            if let Some(attempt) = &cli.library_attempt {
+                cmd.arg("--library-attempt").arg(attempt);
+            }
+            let mut child = cmd
+                .arg("--library-launch")
+                .arg(id.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let mut line = String::new();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut line)?;
+            if line.trim() != "READY" {
+                anyhow::bail!(
+                    "{}",
+                    if line.is_empty() {
+                        "The background RPF host did not start."
+                    } else {
+                        line.trim()
+                    }
+                );
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            println!("{}", serde_json::json!({ "error": format!("{error:#}") }));
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if let Some(address) = cli.motion_worker {
         return motion::worker(&address);
     }
 
     let mut config = config::Config::load();
     i18n::set_language(config.language);
+
+    if let Some(id) = cli.library_launch {
+        let result = steam_overlay_bridge::run_library(id, &config, cli.library_attempt);
+        if let Err(error) = &result {
+            runner::log(&format!("Library session: {error:#}"));
+            let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!("{error:#}\n"));
+        }
+        return result;
+    }
+    if let [pid, action] = cli.steam_overlay_action.as_slice() {
+        let result = steam_overlay_bridge::dispatch(pid.parse()?, action);
+        if let Err(error) = result {
+            runner::log(&format!("Steam overlay action {action}: {error:#}"));
+            println!("{}", serde_json::json!({ "error": format!("{error:#}") }));
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if let Some(pid) = cli.steam_overlay_host {
+        return steam_overlay_bridge::run(pid, &config);
+    }
 
     // Helper processes are children of this same executable; they must not run the app startup below.
     if let Some(game_id) = cli.overlay_launch {
@@ -121,15 +208,31 @@ fn main() -> Result<()> {
             game_id,
             std::path::Path::new(target),
             args,
+            cli.overlay_start_dir.as_deref(),
         ));
     }
     if let Some(appid) = cli.host_session {
+        if cli.show_host_overlay {
+            return rpt::show_host_overlay(appid);
+        }
+        if let Some(pid) = cli.inspect_overlay_pid {
+            std::process::exit(rpt::inspect_overlay_group(appid, pid));
+        }
+        if let [steam_id, guest_id] = cli.enable_guest_controller.as_slice() {
+            std::process::exit(rpt::enable_guest_controller(appid, *steam_id, *guest_id));
+        }
         let inputs = session::GuestInputs {
             keyboard: !cli.no_keyboard,
             mouse: !cli.no_mouse,
             controller: !cli.no_controller,
         };
-        std::process::exit(rpt::run_host(appid, cli.desktop_stream, inputs, &config));
+        std::process::exit(rpt::run_host(
+            appid,
+            cli.desktop_stream,
+            inputs,
+            &config,
+            cli.invite_from_overlay,
+        ));
     }
 
     runner::log("--- RemotePlayForever started ---");
@@ -236,6 +339,8 @@ fn run_app(cli: Cli, config: &mut config::Config) -> Result<()> {
         return ui::UI::main_menu(config.clone(), steam_inst);
     }
 
-    let autostart = cli.run.map(|target| (target, cli.args));
+    let autostart = cli
+        .run
+        .map(|target| library::LibraryGame::from_path(target, cli.args));
     gui::RemotePlayApp::run(autostart).map_err(|e| anyhow::anyhow!("{e}"))
 }

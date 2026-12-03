@@ -1,6 +1,7 @@
 use crate::config::{Config, GuestControllerMode};
 use crate::i18n::{Language, tr};
-use crate::runner::{ActiveLaunch, LaunchPlan, start_launch};
+use crate::library::LibraryGame;
+use crate::runner::{ActiveLaunch, LaunchPlan, start_planned_launch};
 use crate::session::{HostCommand, HostEvent, InputKind};
 use crate::steam::{SteamApp, SteamInstallation};
 use crate::update::UpdateInfo;
@@ -61,7 +62,7 @@ impl SessionView {
                 return copy_link.then_some(url);
             }
             HostEvent::MotionDisabled => self.motion = false,
-            HostEvent::Ready => self.ready = true,
+            HostEvent::Ready { .. } => self.ready = true,
             HostEvent::GuestConnected => self.guest_connected = true,
             HostEvent::Player { name, .. } => {
                 if !self.guests.contains(&name) {
@@ -113,7 +114,7 @@ pub struct RemotePlayApp {
     search_query: String,
     installed_apps: Vec<SteamApp>,
     session: Option<ActiveSession>,
-    autostart: Option<(PathBuf, Vec<String>)>,
+    autostart: Option<LibraryGame>,
     steam_running: bool,
     steam_checked: Instant,
     update_rx: Option<Receiver<UpdateInfo>>,
@@ -252,10 +253,7 @@ fn section_title(ui: &mut egui::Ui, text: &str) {
 }
 
 impl RemotePlayApp {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        autostart: Option<(PathBuf, Vec<String>)>,
-    ) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, autostart: Option<LibraryGame>) -> Self {
         apply_theme(&cc.egui_ctx);
 
         let config = Config::load();
@@ -271,7 +269,7 @@ impl RemotePlayApp {
 
         let initial_path = autostart
             .as_ref()
-            .map(|(path, _)| path.display().to_string())
+            .map(|game| game.target.display().to_string())
             .or_else(|| {
                 config
                     .recent_games
@@ -300,7 +298,7 @@ impl RemotePlayApp {
     }
 
     /// Open the window; `autostart` is a game to launch right away (`--run`, shortcuts, drag & drop).
-    pub fn run(autostart: Option<(PathBuf, Vec<String>)>) -> eframe::Result {
+    pub fn run(autostart: Option<LibraryGame>) -> eframe::Result {
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([820.0, 720.0])
@@ -347,10 +345,14 @@ impl RemotePlayApp {
         }
 
         let args: Vec<String> = args_str.split_whitespace().map(|s| s.to_string()).collect();
-        self.config.add_recent(&path, &args);
-        let inputs = self.config.guest_inputs(&path);
+        self.launch_game(LibraryGame::from_path(path, args));
+    }
 
-        match start_launch(&path, &args, inputs) {
+    fn launch_game(&mut self, game: LibraryGame) {
+        self.config.add_recent(&game.target, &game.args);
+        let inputs = self.config.guest_inputs(&game.target);
+
+        match start_planned_launch(game, inputs) {
             Ok(launch) => {
                 self.status_message = None;
                 self.session = Some(ActiveSession {
@@ -687,10 +689,9 @@ impl RemotePlayApp {
 
 impl eframe::App for RemotePlayApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if let Some((path, args)) = self.autostart.take() {
-            self.game_args = args.join(" ");
-            let (path, args) = (path.display().to_string(), self.game_args.clone());
-            self.launch_selected(&path, &args);
+        if let Some(game) = self.autostart.take() {
+            self.game_args = game.args.join(" ");
+            self.launch_game(game);
         }
         self.poll_session(ui.ctx());
         self.poll_background(ui.ctx());
@@ -1379,7 +1380,7 @@ mod tests {
     fn events_fold_into_the_view() {
         let mut view = SessionView::default();
         view.apply(HostEvent::Status("hi".into()), false);
-        view.apply(HostEvent::Ready, false);
+        view.apply(HostEvent::Ready { group_id: 42 }, false);
         view.apply(HostEvent::GuestConnected, false);
         view.apply(HostEvent::Error("boom".into()), false);
         assert_eq!(view.status, "hi");

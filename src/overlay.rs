@@ -27,7 +27,7 @@ fn game_command(target: &Path, args: &[String]) -> Command {
 }
 
 /// Run `target` under the overlay and wait for it. Returns the process exit code.
-pub fn run_launcher(game_id: u32, target: &Path, args: &[String]) -> i32 {
+pub fn run_launcher(game_id: u32, target: &Path, args: &[String], start_dir: Option<&Path>) -> i32 {
     let id = game_id.to_string();
     // Read by the overlay DLL when it loads, and inherited by the game.
     unsafe {
@@ -43,6 +43,9 @@ pub fn run_launcher(game_id: u32, target: &Path, args: &[String]) -> i32 {
     }
 
     let mut command = game_command(target, args);
+    if let Some(dir) = start_dir {
+        command.current_dir(dir);
+    }
     match command.spawn() {
         Ok(mut child) => {
             log(&format!(

@@ -305,10 +305,23 @@ impl Worker {
     pub fn start(appid: u32, address: &str, enabled: bool) -> Result<Self> {
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
-        let child = Command::new(std::env::current_exe()?)
-            .args(["--motion-worker", address])
-            .env("SteamAppId", appid.to_string())
-            .env("SteamGameId", appid.to_string())
+        let shortcut_game_id = std::env::var("RPF_SHORTCUT_GAME_ID")
+            .ok()
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| appid == 0 && id >> 63 == 1 && *id as u32 == 0x0200_0000);
+        let mut command = Command::new(std::env::current_exe()?);
+        command.args(["--motion-worker", address]);
+        if let Some(game_id) = shortcut_game_id {
+            // Steam rejects ConnectToGlobalUser when a shortcut ID is supplied as a native AppID.
+            command
+                .env_remove("SteamAppId")
+                .env("SteamGameId", game_id.to_string());
+        } else {
+            command
+                .env("SteamAppId", appid.to_string())
+                .env("SteamGameId", appid.to_string());
+        }
+        let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

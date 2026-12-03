@@ -36,7 +36,7 @@ pub enum HostEvent {
     MotionDisabled,
     Player { slot: u32, steam: u64, name: String },
     Error(String),
-    Ready,
+    Ready { group_id: u32 },
     Stopped,
 }
 
@@ -64,7 +64,7 @@ impl HostEvent {
                 format!("PLAYER {slot} {steam} {}", one_line(name))
             }
             HostEvent::Error(s) => format!("ERROR {}", one_line(s)),
-            HostEvent::Ready => "READY".to_string(),
+            HostEvent::Ready { group_id } => format!("READY {group_id}"),
             HostEvent::Stopped => "STOPPED".to_string(),
         };
         format!("{PREFIX}{body}")
@@ -86,7 +86,13 @@ impl HostEvent {
             }
             "ERROR" => Some(HostEvent::Error(rest.to_string())),
             "MOTION_DISABLED" => Some(HostEvent::MotionDisabled),
-            "READY" => Some(HostEvent::Ready),
+            "READY" => Some(HostEvent::Ready {
+                group_id: if rest.is_empty() {
+                    0
+                } else {
+                    rest.parse().ok()?
+                },
+            }),
             "STOPPED" => Some(HostEvent::Stopped),
             _ => None,
         }
@@ -136,9 +142,41 @@ pub struct Session {
 
 impl Session {
     pub fn start(appid: u32, desktop_stream: bool, inputs: GuestInputs) -> Result<Self> {
+        Self::start_with_game_id(appid, desktop_stream, inputs, None, false)
+    }
+
+    /// Remote Play takes a native AppID here. A shortcut uses the desktop group
+    /// (0), while Steam Input uses the full shortcut GameID.
+    pub fn start_for_shortcut(game_id: u64, inputs: GuestInputs) -> Result<Self> {
+        Self::start_with_game_id(0, true, inputs, Some(game_id), true)
+    }
+
+    pub fn start_for_overlay(
+        appid: u32,
+        desktop_stream: bool,
+        inputs: GuestInputs,
+    ) -> Result<Self> {
+        Self::start_with_game_id(appid, desktop_stream, inputs, None, true)
+    }
+
+    fn start_with_game_id(
+        appid: u32,
+        desktop_stream: bool,
+        inputs: GuestInputs,
+        game_id: Option<u64>,
+        native_overlay: bool,
+    ) -> Result<Self> {
         let exe = std::env::current_exe().context("current_exe")?;
         let mut cmd = Command::new(exe);
         cmd.arg("--host-session").arg(appid.to_string());
+        if let Some(game_id) = game_id {
+            cmd.env("RPF_SHORTCUT_GAME_ID", game_id.to_string());
+        } else {
+            cmd.env_remove("RPF_SHORTCUT_GAME_ID");
+        }
+        if native_overlay {
+            cmd.arg("--invite-from-overlay");
+        }
         if desktop_stream {
             cmd.arg("--desktop-stream");
         }
@@ -234,7 +272,7 @@ mod tests {
                 name: "Player 2".into(),
             },
             HostEvent::Error("Steam is not running".into()),
-            HostEvent::Ready,
+            HostEvent::Ready { group_id: 42 },
             HostEvent::Stopped,
         ];
         for ev in events {

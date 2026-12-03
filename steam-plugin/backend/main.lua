@@ -1,0 +1,176 @@
+local json = require("json")
+local millennium = require("millennium")
+local utils = require("utils")
+
+local actions = {
+    stop = true,
+    ["motion-on"] = true, ["motion-off"] = true,
+}
+
+local function read_json(path)
+    local data = utils.read_file(path)
+    if not data then return nil end
+    local ok, decoded = pcall(json.decode, data)
+    if ok and type(decoded) == "table" then return decoded end
+    return nil
+end
+
+---@ffi
+---@return table
+function overlay_state()
+    local base = utils.getenv("LOCALAPPDATA")
+    local roaming = utils.getenv("APPDATA")
+    if not base or not roaming then return {} end
+    local path = base .. "\\RemotePlayForever\\steam-overlay-0\\state.json"
+    local state = read_json(path) or {}
+    if state.active and (not state.heartbeat or utils.time() - state.heartbeat > 12) then
+        state = { error = "The Remote Play host stopped responding. Start Remote Play Together again." }
+    end
+    local config = read_json(roaming .. "\\RemotePlayForever\\config.json") or {}
+    state.bitrate = config.stream_bitrate_mbps or 0
+    state.heartbeat = nil
+    return state
+end
+
+---@ffi
+---@param action string
+---@return table
+function overlay_action(action)
+    if type(action) ~= "string" then return { error = "Invalid Remote Play action." } end
+    local bitrate = action:match("^bitrate%-(%d%d?%d?)$")
+    if not actions[action] and (not bitrate or tonumber(bitrate) > 250) then return { error = "Invalid Remote Play action." } end
+    local base = utils.getenv("LOCALAPPDATA")
+    -- The only executable is the fixed, local RPF build. Reject shell syntax in its root.
+    if not base or not base:match("^[A-Za-z]:[\\/][%w _%.\\/%-]+$") then
+        return { error = "RPF could not resolve the local helper folder." }
+    end
+    local pid = 0
+    local exe = base .. "\\RemotePlayForever\\overlay\\remoteplayforever.exe"
+    local helper = io.open(exe, "rb")
+    if not helper then return { error = "The RPF overlay helper is missing." } end
+    helper:close()
+    local response, status = utils.exec('"' .. exe .. '" --steam-overlay-action ' .. pid .. ' ' .. action)
+    if status == 0 then return { ok = true } end
+    local decoded, details = pcall(json.decode, response or "")
+    if decoded and type(details) == "table" and type(details.error) == "string" then return details end
+    return { error = "The RPF overlay helper exited with code " .. tostring(status) .. "." }
+end
+
+---@ffi
+---@param appid string
+---@param attempt string
+---@return table
+function library_launch(appid, attempt)
+    if type(attempt) ~= "string" or #attempt ~= 32 or not attempt:match("^%x+$") then return { error = "Invalid launch request." } end
+    if type(appid) ~= "string" or not appid:match("^%d+$") or #appid > 10
+        or tonumber(appid) == 0 or tonumber(appid) > 4294967295 then
+        return { error = "Invalid Steam library ID." }
+    end
+    local base = utils.getenv("LOCALAPPDATA")
+    if not base or not base:match("^[A-Za-z]:[\\/][%w _%.\\/%-]+$") then
+        return { error = "Could not locate the installed RPF helper." }
+    end
+    local exe = base .. "\\RemotePlayForever\\overlay\\remoteplayforever.exe"
+    local helper = io.open(exe, "rb")
+    if not helper then return { error = "Install the RPF helper to launch this game." } end
+    helper:close()
+    local response, status = utils.exec('"' .. exe .. '" --library-dispatch ' .. appid .. ' --library-attempt ' .. attempt)
+    if status == 0 then return { ok = true } end
+    local ok, details = pcall(json.decode, response or "")
+    if ok and type(details) == "table" and type(details.error) == "string" then return details end
+    return { error = "Could not start RPF. Check that the helper matches the plugin version." }
+end
+
+return {
+    on_load = function() millennium.ready() end,
+    patches = {
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[var \w+=\{\[\w+\.FriendsList\]:\{tooltipToken:`#AppOverlay_Toolbar_Friends`]],
+            transforms = {{
+                match = [[var (\w+)=\{\[(\w+)\.FriendsList\]:\{tooltipToken:`#AppOverlay_Toolbar_Friends`]],
+                replace = [[function RpfLibraryRemotePlayIcon(){return \1[\2.RemotePlayTogether].svgicon()}var \1={[\2.FriendsList]:{tooltipToken:`#AppOverlay_Toolbar_Friends`]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[\(0,\w+\.jsx\)\([\w$]+,\{overview:\w+,strGameActionDetailsOverride:\w+,bShowingPlayBar:this\.props\.stickyheader\}\),\(0,\w+\.jsx\)\([\w$]+,\{overview:\w+,details:this\.props\.details]],
+            transforms = {{
+                match = [[(\(0,(\w+\.jsx)\)\([\w$]+,\{overview:(\w+),strGameActionDetailsOverride:\w+,bShowingPlayBar:this\.props\.stickyheader\}\)),]],
+                replace = [[\1,window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.LibraryButton&&(0,\2)(#{{self}}.rpfOverlay.LibraryButton,{icon:RpfLibraryRemotePlayIcon,appid:\3.appid,ready:\3.local_per_client_data?.display_status===11}),]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[GetGroupsForGameID\(\w+\)\{return Array\.from\(this\.groups\)\.filter\(\w+=>\w+\.game_id===\w+\)\}]],
+            transforms = {{
+                match = [[(\w+\.game_id)===(\w+)]],
+                replace = [[(\1===\2||Boolean(window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.isHosting(\1)&&#{{self}}.rpfOverlay.isHosting(\2)))]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[tooltipToken:`#AppOverlay_Toolbar_RemotePlayTogether`,svgicon:\(\)=>\(0,\w+\.jsx\)\(\w+,\{\}\),buttonVisible:\(\w+,\w+\)=>!!\w+\?\.bRemotePlayTogether]],
+            transforms = {{
+                match = [[(buttonVisible:\((\w+),\w+\)=>!!\w+\?\.bRemotePlayTogether)]],
+                replace = [[\1||Boolean(window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.isHosting(\2?.appid))]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[function \w+\(\w+\)\{let \w+=\w+\(\),\w+=\w+\.RemotePlayTogether,[^\r\n]{0,900}GetGroupForOverlayPID\(\w+\)[^{}]{0,120}\{refPopup:\w+,strName:`OverlayRemotePlayTogether`,updateParamsBeforeShow:\w+,onClose:\w+,bUseSavedDimensions:!0,children:\(0,\w+\.jsx\)\(\w+,\{groupID:\w+\}\)]],
+            transforms = {{
+                match = [[(function \w+\((\w+)\)\{let \w+=\w+\(\),\w+=\w+\.RemotePlayTogether,[^\r\n]{0,900}GetGroupForOverlayPID\(\w+\)[^{}]{0,120}\{refPopup:\w+,strName:`OverlayRemotePlayTogether`,updateParamsBeforeShow:\w+,onClose:\w+,bUseSavedDimensions:!0,children:)(\(0,(\w+\.jsx)\)\((\w+),\{groupID:(\w+)\}\))]],
+                replace = [[\1(window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.HostWindow?(0,\4)(#{{self}}.rpfOverlay.HostWindow,{native:\5,groupID:\6,appid:\2.appid}):\3)]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[function \w+\(\w+\)\{let \w+=\w+\(\),\w+=\w+\.RemotePlayTogether,[^\r\n]{0,900}?\.RemotePlayStore\.GetGroupForOverlayPID\(\w+\)\)\?\.m_unGroupID]],
+            transforms = {{
+                match = [[(function \w+\((\w+)\)\{let \w+=\w+\(\),\w+=\w+\.RemotePlayTogether,[^\r\n]{0,900}?)(\w+\.RemotePlayStore)(\.GetGroupForOverlayPID\(\w+\))]],
+                replace = [[\1\3\4??\3.GetGroupForHostedGameID(String(\2.appid))]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[function \w+\(\w+\)\{let\{groupID:\w+\}=\w+;return\(0,\w+\.jsx\)\(\w+\.Provider,\{value:\{unGroupID:\w+\},children:\(0,\w+\.jsx\)\(\w+,\{\}\)\}\)\}]],
+            transforms = {{
+                match = [[(function \w+\(\w+\)\{let\{groupID:\w+\}=(\w+);return\(0,\w+\.jsx\)\(\w+\.Provider,\{value:\{unGroupID:\w+\},children:\(0,\w+\.jsx\)\(\w+,)\{\}]],
+                replace = [[\1{rpfControls:\2.rpfControls}]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[\w+=\(\)=>\(0,\w+\.jsxs\)\(\w+,\{classNameContent:\w+,children:\[\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(\w+,\{showVolume:!0\}\)\]\}\)]],
+            transforms = {{
+                match = [[=\(\)=>(\(0,\w+\.jsxs\)\(\w+,\{classNameContent:\w+,children:\[\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(\w+,)\{\}]],
+                replace = [[=(e)=>\1{rpfControls:e.rpfControls}]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[\w+=\(\)=>\(0,\w+\.jsxs\)\(\w+,\{className:\w+,children:\[\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,\w+\.jsx\)\(\w+,\{\}\)\]\}\),\w+=\(\)=>\{let\{hostPlayer:\w+\}=\w+\(\);return\(0,\w+\.jsx\)\(\w+,\{title:\w+\(`#RemotePlay_Host`\)]],
+            transforms = {{
+                match = [[=\(\)=>(\(0,\w+\.jsxs\)\(\w+,\{className:\w+,children:\[\(0,\w+\.jsx\)\(\w+,\{\}\),\(0,(\w+\.jsx)\)\(\w+,\{\}\))\]\}\)(,\w+=\(\)=>\{let\{hostPlayer:\w+\}=\w+\(\);return\(0,\w+\.jsx\)\((\w+),\{title:\w+\(`#RemotePlay_Host`\))]],
+                replace = [[=(e)=>\1,e.rpfControls&&(0,\2)(\4,{title:"RemotePlayForever",children:e.rpfControls})]})\3]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[label:\w+\(`#Settings_RemotePlay_AdvancedHostHeader`\),children:\[[^\r\n]{0,1000}?\.bRemotePlayServerConfigEnabled&&\(0,\w+\.jsx\)\(\w+,\{id:\w+\}\)\]\}]],
+            transforms = {{
+                match = [[(\.bRemotePlayServerConfigEnabled&&\(0,(\w+\.jsx)\)\(\w+,\{id:\w+\}\))\]\}]],
+                replace = [[\1,window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.HostBitrate&&(0,\2)(#{{self}}.rpfOverlay.HostBitrate,{})]}]],
+            }},
+        },
+        {
+            file = [[chunk~[0-9a-f]+\.js]],
+            find = [[let\{unGroupID:\w+\}=\w+\(\),\w+=\w+\.RemotePlayStore\.GetGroup\(\w+\),\{player:\w+,quickaccess:\w+\}=\w+,\{fnToggleKeyboard:[^\r\n]{0,950}?\.nControllerUsedTime,quickaccess:\w+\},`\$\{\w+\}_\$\{\w+\}`\)\)]],
+            transforms = {{
+                match = [[(let\{unGroupID:(\w+)\}=\w+\(\),(\w+)=\w+\.RemotePlayStore\.GetGroup\(\w+\),\{player:(\w+),quickaccess:(\w+)\}=[^\r\n]{0,950}?\.map\(\(\w+,\w+\)=>\(0,(\w+\.jsx)\)[^\r\n]{0,360}?\},`\$\{\w+\}_\$\{\w+\}`\)\))]],
+                replace = [[\1,!\5&&\3?.is_host&&\3.host?.steamid64===\4.playerID.steamid&&window.PLUGIN_LIST&&#{{self}}?.rpfOverlay?.HostMotion&&(0,\6)(#{{self}}.rpfOverlay.HostMotion,{groupID:\2})]],
+            }},
+        },
+    },
+}

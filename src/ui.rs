@@ -194,7 +194,7 @@ impl UI {
                         )
                     );
                 }
-                HostEvent::Ready => println!(
+                HostEvent::Ready { .. } => println!(
                     "{}",
                     tr(
                         "✅ The Remote Play Together session is live.",
