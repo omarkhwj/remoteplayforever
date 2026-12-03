@@ -1,31 +1,21 @@
-# Contributing
+# Contributing to RemotePlayForever for Steam
 
-Bug reports and game reports are the most useful contribution. Use the issue templates: [bug](https://github.com/KayZedd/remoteplayforever/issues/new?template=bug_report.yml), [game that worked or did not](https://github.com/KayZedd/remoteplayforever/issues/new?template=game_report.yml).
+This fork maintains the Steam Library and overlay integration built on [KayZedd’s RemotePlayForever](https://github.com/KayZedd/remoteplayforever). Open issues and pull requests for the plugin, helper integration, and installer [in this fork](https://github.com/omarkhwj/remoteplayforever). For security issues, follow the [private reporting instructions](SECURITY.md).
 
-## Code
+## Report a compatibility issue
 
-The app is Windows only (Steam's client libraries and registry). You can still edit and check from another OS with `cargo xwin`.
+Include the preview tag, Windows and Millennium versions, Steam client channel, and whether you launched a Steam game or a non-Steam shortcut. Describe how the guest joined, what you expected, and what happened. For controller or motion issues, include the controller model and Steam Input layout. Redact account names, avatars, and invite links from screenshots and logs.
 
-Before a pull request, run what CI runs:
+## Test a change
 
-```
+Follow the [build instructions](README.md#build-from-source) for the Windows helper and Millennium plugin. Run the checks that cover your change and include their results in your pull request.
+
+```powershell
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-python scripts/test_bump_version.py
+npm --prefix steam-plugin ci
+npm --prefix steam-plugin run build
 ```
 
-- New text in the window goes through `tr("English", "Polski")`. Both languages are required.
-- Logic goes in small functions with a test; the egui code only calls them.
-- Add a line to `CHANGELOG.md` under `[Unreleased]`.
-
-## Releasing
-
-```
-python scripts/bump_version.py 0.2.0
-git diff            # review
-git commit -am "Release 0.2.0"
-git tag v0.2.0 && git push origin master v0.2.0
-```
-
-The script updates `Cargo.toml`, `Cargo.lock`, `installer/installer.iss` and `CHANGELOG.md`. The release workflow refuses a tag that does not match them.
+For Library or overlay changes, describe the host and guest behavior you tested, including the Steam client channel. Distinguish checks you ran locally from sessions you tested with a connected guest. Disclose AI assistance when preparing a Millennium submission.

@@ -1,29 +1,11 @@
 # Security
 
-## Reporting a vulnerability
+Report a suspected vulnerability privately to the fork maintainer through [GitHub private vulnerability reporting](https://github.com/omarkhwj/remoteplayforever/security/advisories/new). Include the prerelease tag, Windows version, Steam update channel, Millennium version, and the smallest reproduction you can share. Remove Steam account identifiers, invitation links, and tokens from logs or screenshots.
 
-Please do not open a public issue. Use GitHub's private reporting: **Security** tab, **Report a vulnerability**. Expect a first answer within a week.
+## What runs on the host
 
-## What the app does on your computer
+The plugin runs inside the Steam client. A native Windows helper starts hosting sessions and applies the configured session overrides. Steam handles streaming and guest input. Desktop capture can expose other windows when the game loses focus. Optional motion forwarding sends controller data to a Cemuhook UDP receiver, on loopback by default.
 
-- Talks to the local Steam client only (its own process and the Steam registry keys). It does not send game data anywhere.
-- One optional network call: on start it asks `api.github.com` for the latest release number to show an "update available" banner. Nothing about you or your games is sent. Turn it off in **Settings**.
-- Writes `config.json` and `launch.log` under `%LOCALAPPDATA%\RemotePlayForever` and `%APPDATA%\RemotePlayForever`. The log is capped at 1 MB plus one `.old` copy.
+## Verify a preview download
 
-## Verifying a download
-
-Every release is built by GitHub Actions from the tagged commit.
-
-```
-gh attestation verify RemotePlayForever-Setup-X.Y.Z.exe --repo KayZedd/remoteplayforever
-```
-
-or compare `Get-FileHash` with `SHA256SUMS.txt` on the release page.
-
-## SmartScreen
-
-Releases are not yet signed with a code-signing certificate, so Windows SmartScreen may show "Windows protected your PC" for a new download. Choose **More info**, then **Run anyway**, after checking the attestation or checksum above. A signature is a build-time option: once a SignPath project exists, set the repository variable `SIGNPATH_ORGANIZATION_ID` and the secret `SIGNPATH_API_TOKEN` and the release workflow signs the installer and the portable exe (project slug `remoteplayforever`, signing policy `release-signing`).
-
-## Dependencies
-
-CI runs `cargo deny` (advisories, licenses, sources) on every push and pull request, and Dependabot proposes updates weekly.
+Download the installer or manual ZIP and the matching `SHA256SUMS.txt` from the [fork’s releases](https://github.com/omarkhwj/remoteplayforever/releases). In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath <path-to-download>` with the path to your file. Compare the full hash with the entry for that exact filename before installing. The preview installer is unsigned.
