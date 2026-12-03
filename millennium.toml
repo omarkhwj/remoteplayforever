@@ -1,0 +1,16 @@
+[plugin]
+id = "com.remoteplayforever.overlay"
+name = "RemotePlayForever Overlay"
+version = "0.1.0"
+author = "RemotePlayForever"
+description = "Launch Remote Play Together from the Steam library and manage guests in the overlay."
+
+[backend]
+entry = "backend/main.lua"
+sources = ["backend/**/*.lua"]
+
+[frontend]
+entry = "frontend/index.tsx"
+
+[compiler]
+output_path = "rpf-overlay.star"
