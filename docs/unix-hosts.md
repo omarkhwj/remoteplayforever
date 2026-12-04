@@ -48,6 +48,8 @@ Installed Steam games launch through Steam, preserving its selected compatibilit
 
 For non-Steam games, guests see the desktop, as on Windows. macOS may ask for screen/audio recording and input permissions for Steam. Hardened runtime/library validation can prevent some Mac applications from loading Steam's overlay; RPF does not change their signatures or bypass OS protections. On Linux, capture and input availability depend on the desktop session and Steam; start with X11 when diagnosing Wayland problems. CLI clipboard support uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` on X11.
 
+On macOS, non-Steam sessions use Steam's desktop group (AppID 0), separately from the overlay's identity. Live testing found that a group under AppID 480 could report ready without returning an invite link. Use the standalone RPF window's invite link while native overlay controls remain unverified. If a guest connects but gets no picture and Steam's `logs/streaming_log.txt` reports `The user declined TCCs for application, window, display capture`, enable Steam under **System Settings → Privacy & Security → Screen & System Audio Recording**, then follow macOS's restart prompt and reconnect.
+
 ## Steam Library and overlay integration
 
 Install a Millennium version with Lua/`.star` plugin support for your host OS first. Follow [Millennium's installation instructions](https://docs.steambrew.app/users/getting-started/installation) and [its platform-specific source instructions](https://github.com/SteamClientHomebrew/Millennium). This project does not install or patch Millennium on Unix. Its macOS runtime availability is separate from RPF's standalone helper support.

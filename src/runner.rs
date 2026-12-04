@@ -6,11 +6,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::i18n::tr;
 use crate::session::{GuestInputs, HostCommand, HostEvent, Session};
 
-/// AppID a Remote Play Together session is labelled with when the game is not a Steam app.
-/// Every account has it (Spacewar, Valve's public test app); nothing is installed. The game runs
-/// with the Steam overlay registered under this id (see `overlay.rs`), which is what routes
-/// Steam Input and guest controllers into it. Video is the desktop stream.
-pub const NON_STEAM_SESSION_APPID: u32 = 480;
+/// Identity used to load Steam's overlay into an external game; video uses desktop streaming.
+const NON_STEAM_OVERLAY_APPID: u32 = 480;
+
+/// macOS Steam creates a group for 480 but does not return guest invite links for it.
+/// Its desktop group (0) returns links independently of the game's overlay identity.
+#[cfg(target_os = "macos")]
+pub const NON_STEAM_SESSION_APPID: u32 = 0;
+#[cfg(not(target_os = "macos"))]
+pub const NON_STEAM_SESSION_APPID: u32 = NON_STEAM_OVERLAY_APPID;
 
 const STEAM_LAUNCH_TIMEOUT: Duration = Duration::from_secs(180);
 /// Time for the game to create its window before the session is opened on top of it.
@@ -303,7 +307,7 @@ fn spawn_external(
     }
     command
         .arg("--overlay-launch")
-        .arg(NON_STEAM_SESSION_APPID.to_string())
+        .arg(NON_STEAM_OVERLAY_APPID.to_string())
         .arg(target)
         .args(args);
     #[cfg(windows)]
