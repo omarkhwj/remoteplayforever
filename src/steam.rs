@@ -374,16 +374,21 @@ pub fn running_appid() -> u32 {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (a.canonicalize(), b.canonicalize()) {
+        #[cfg(windows)]
+        return a
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy());
+        #[cfg(unix)]
+        return a == b;
+    }
     #[cfg(windows)]
     return a
         .to_string_lossy()
-        .eq_ignore_ascii_case(&b.to_string_lossy());
+        .replace('/', "\\")
+        .eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\"));
     #[cfg(unix)]
-    return a == b
-        || a.canonicalize()
-            .ok()
-            .zip(b.canonicalize().ok())
-            .is_some_and(|(a, b)| a == b);
+    return a == b;
 }
 
 /// Snapshot Steam's saved host override before temporarily changing it through IPC.
