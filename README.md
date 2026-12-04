@@ -10,6 +10,10 @@ This Windows x64 fork is built on **[RemotePlayForever by Kacper Zastocki (KayZe
 
 [Manual install for Millennium users](#manual-install) · [Build from source](#build-from-source)
 
+## macOS and Linux hosts
+
+Native macOS and Linux helper support is available from source on this branch, with a portable Millennium backend and CI builds for Windows, Linux, Intel Mac, and Apple Silicon. It is **experimental**: an Apple Silicon Mac has hosted a connected guest with desktop video and game audio confirmed; guest controller input and Linux hosting still need live validation. See the [Unix host build and installation guide](docs/unix-hosts.md), including the separate Millennium requirement and supported game types. The Windows MSI below remains Windows-only.
+
 ## What RPF adds to Remote Play Together
 
 - **Guest controller motion.** RPF forwards motion data through Cemuhook UDP so a compatible emulator on the host can use a guest’s tilt and gyro input.

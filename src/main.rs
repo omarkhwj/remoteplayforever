@@ -8,10 +8,12 @@ mod installer;
 mod library;
 mod motion;
 mod overlay;
+mod platform;
 mod rpt;
 mod runner;
 mod session;
 mod steam;
+mod steam_client;
 mod steam_overlay_bridge;
 mod ui;
 mod update;
@@ -27,6 +29,10 @@ use std::path::PathBuf;
     version
 )]
 struct Cli {
+    /// Check Steam's native interfaces without creating a session
+    #[arg(long)]
+    diagnose_steam: bool,
+
     #[arg(long, hide = true, num_args = 2)]
     steam_overlay_action: Vec<String>,
 
@@ -134,6 +140,10 @@ fn main() -> Result<()> {
             Cli::default()
         }
     };
+
+    if cli.diagnose_steam {
+        return rpt::diagnose();
+    }
 
     if let Some(id) = cli.library_dispatch {
         // The windowless worker owns the session after the library action returns.
@@ -265,10 +275,10 @@ fn main() -> Result<()> {
         && let Some(first) = cli.extra_args.first().cloned()
     {
         let path = PathBuf::from(&first);
-        if path.exists()
-            && (first.to_lowercase().ends_with(".exe")
-                || first.to_lowercase().ends_with(".bat")
-                || first.to_lowercase().ends_with(".cmd"))
+        if crate::platform::is_game_path(&path)
+            || (cfg!(windows)
+                && path.is_file()
+                && path.extension().is_some_and(|e| e == "bat" || e == "cmd"))
         {
             cli.run = Some(path);
             cli.extra_args.remove(0);
