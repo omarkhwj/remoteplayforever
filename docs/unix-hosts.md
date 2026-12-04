@@ -4,10 +4,10 @@ The native helper and the Millennium plugin can now be built for macOS and Linux
 
 ## Validation status
 
-- macOS Apple Silicon: local tests pass; the signed-in desktop Steam client resolves 151 Remote Play methods. Creating a group and stopping it succeeded without an invite or connected guest. The motion worker also initializes and shuts down successfully; no guest motion data has been tested.
+- macOS Apple Silicon: local tests pass; the signed-in desktop Steam client resolves 151 Remote Play methods. A standalone non-Steam session produced an invite and connected a guest, who confirmed desktop video and game audio. Group creation and teardown also passed separate local checks. The motion worker initializes and shuts down successfully; no guest motion data has been tested.
 - macOS Intel: the x86_64 helper resolves the same interfaces when run through Rosetta on Apple Silicon. This is not a test on physical Intel hardware.
 - Linux: build and automated tests are covered by CI. A signed-in Linux host with a connected guest has not been tested.
-- A real guest still needs to verify video, audio, controller input, motion forwarding, and disconnect behavior. Successful compilation or group creation alone does not verify streaming.
+- Guest game video, controller input, motion forwarding, and disconnect behavior still need explicit verification. The Mac results do not validate Linux, physical Intel Macs, or Millennium integration.
 
 The Steam interfaces are undocumented and change across client releases. Run `remoteplayforever --diagnose-steam` to check the installed client without creating an invite or starting a stream.
 
@@ -49,6 +49,8 @@ Installed Steam games launch through Steam, preserving its selected compatibilit
 For non-Steam games, guests see the desktop, as on Windows. macOS may ask for screen/audio recording and input permissions for Steam. Hardened runtime/library validation can prevent some Mac applications from loading Steam's overlay; RPF does not change their signatures or bypass OS protections. On Linux, capture and input availability depend on the desktop session and Steam; start with X11 when diagnosing Wayland problems. CLI clipboard support uses `pbcopy` on macOS, `wl-copy` on Wayland, or `xclip` on X11.
 
 On macOS, non-Steam sessions use Steam's desktop group (AppID 0), separately from the overlay's identity. Live testing found that a group under AppID 480 could report ready without returning an invite link. Use the standalone RPF window's invite link while native overlay controls remain unverified. If a guest connects but gets no picture and Steam's `logs/streaming_log.txt` reports `The user declined TCCs for application, window, display capture`, enable Steam under **System Settings → Privacy & Security → Screen & System Audio Recording**, then follow macOS's restart prompt and reconnect.
+
+Steam can also start ReplayKit capture inside the game. During live testing, macOS displayed **Allow screen capture in…** with the game's bundle identifier and process ID. This is separate from Steam's Screen Recording permission. Only approve the identified game when you intend to share it. Switching between game and overlay windows restarted capture; after approval, ReplayKit logged that subsequent starts in that session were exempt from another alert. This does not establish that approval persists across game launches. Use the standalone RPF window for invites and guest input permissions; native overlay guest management is not yet validated.
 
 ## Steam Library and overlay integration
 
