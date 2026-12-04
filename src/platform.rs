@@ -115,6 +115,34 @@ pub fn shell_quote(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolves_binary_bundle_plist_and_rejects_traversal() {
+        let root = std::env::temp_dir().join(format!("rpf-bundle-{}.app", std::process::id()));
+        std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+        let mut fields = plist::Dictionary::new();
+        fields.insert(
+            "CFBundleExecutable".into(),
+            plist::Value::String("Game With Spaces".into()),
+        );
+        plist::Value::Dictionary(fields.clone())
+            .to_file_binary(root.join("Contents/Info.plist"))
+            .unwrap();
+        assert_eq!(
+            super::executable_path(&root).unwrap(),
+            root.join("Contents/MacOS/Game With Spaces")
+        );
+        fields.insert(
+            "CFBundleExecutable".into(),
+            plist::Value::String("../../unexpected".into()),
+        );
+        plist::Value::Dictionary(fields)
+            .to_file_xml(root.join("Contents/Info.plist"))
+            .unwrap();
+        assert!(super::executable_path(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn shell_paths_are_literal_even_with_apostrophes() {

@@ -231,6 +231,13 @@ impl Game {
                 detached,
             } => match child.try_wait() {
                 Ok(None) => true,
+                Ok(Some(exit)) if !exit.success() => {
+                    let _ = events.send(HostEvent::Error(format!(
+                        "The game or overlay launcher exited with {exit}. See {}",
+                        get_log_path().display()
+                    )));
+                    false
+                }
                 Ok(Some(exit)) if started.elapsed() < LAUNCHER_HANDOFF => {
                     log(&format!(
                         "Start process exited after {:?} ({exit}); treating it as a launcher",
@@ -262,6 +269,7 @@ fn wait_unless_stopped(duration: Duration, commands: &Receiver<HostCommand>) -> 
 
 /// Command that starts `target` from its own folder (batch files go through cmd.exe).
 pub fn command_for(target: &Path) -> std::process::Command {
+    let target = target.canonicalize().unwrap_or_else(|_| target.to_owned());
     let ext = target
         .extension()
         .and_then(|e| e.to_str())
@@ -269,10 +277,10 @@ pub fn command_for(target: &Path) -> std::process::Command {
         .to_ascii_lowercase();
     let mut command = if cfg!(windows) && (ext == "bat" || ext == "cmd") {
         let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.arg("/c").arg(target);
+        cmd.arg("/c").arg(&target);
         cmd
     } else {
-        std::process::Command::new(target)
+        std::process::Command::new(&target)
     };
     command.current_dir(target.parent().unwrap_or_else(|| Path::new(".")));
     command
@@ -383,6 +391,10 @@ fn run_launch(
         return Ok(());
     }
 
+    if !game.alive(events) {
+        return Ok(());
+    }
+
     let mut session = if native_overlay {
         Session::start_for_overlay(plan.session_appid(), plan.desktop_stream(), inputs)?
     } else {
@@ -438,6 +450,24 @@ mod tests {
         let path = dir.join("launch.log");
         std::fs::write(&path, vec![b'x'; bytes]).unwrap();
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_child_is_not_treated_as_a_detached_launcher() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 7"])
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        let mut game = Game::Child {
+            child,
+            started: Instant::now(),
+            detached: false,
+        };
+        let (tx, rx) = mpsc::channel();
+        assert!(!game.alive(&tx));
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::Error(_))));
     }
 
     #[test]

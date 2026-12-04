@@ -117,23 +117,39 @@ fn configure_overlay(command: &mut Command) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let (key, overlay) = (
         "DYLD_INSERT_LIBRARIES",
-        steam
-            .steam_path
-            .join("Steam.AppBundle/Steam/Contents/MacOS/gameoverlayrenderer.dylib"),
+        crate::steam_client::library_path(&steam.steam_path)?
+            .with_file_name("gameoverlayrenderer.dylib"),
     );
     anyhow::ensure!(
         overlay.is_file(),
         "Steam overlay is missing: {}",
         overlay.display()
     );
+    #[cfg(target_os = "macos")]
+    let mut value = {
+        let loader = overlay.with_file_name("steamloader.dylib");
+        anyhow::ensure!(
+            loader.is_file(),
+            "Steam overlay loader is missing: {}",
+            loader.display()
+        );
+        let mut value = loader.into_os_string();
+        value.push(":");
+        value.push(&overlay);
+        value
+    };
+    #[cfg(target_os = "linux")]
     let mut value = overlay.into_os_string();
     if let Some(existing) = std::env::var_os(key).filter(|s| !s.is_empty()) {
         value.push(":");
         value.push(existing);
     }
-    command.env(key, value);
+    command.env(key, &value);
     #[cfg(target_os = "macos")]
-    command.env("DYLD_FORCE_FLAT_NAMESPACE", "1");
+    {
+        command.env("DYLD_FORCE_FLAT_NAMESPACE", "1");
+        command.env("STEAM_DYLD_INSERT_LIBRARIES", &value);
+    }
     Ok(())
 }
 

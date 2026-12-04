@@ -11,6 +11,7 @@ pub fn library_path(steam: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     let candidates = vec![
         steam.join("Steam.AppBundle/Steam/Contents/MacOS/steamclient.dylib"),
+        steam.join("Steam.app/Contents/MacOS/steamclient.dylib"),
         steam.join("steamclient.dylib"),
     ];
     candidates.into_iter().find(|p| p.is_file())

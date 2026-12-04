@@ -212,6 +212,16 @@ fn split_options(options: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn unix_options_preserve_quoted_paths_without_evaluating_shell_syntax() {
+        assert_eq!(
+            split_options("'my game' \"two words\" '' '$HOME;$(id)' escaped\\ space").unwrap(),
+            ["my game", "two words", "", "$HOME;$(id)", "escaped space"]
+        );
+        assert!(split_options("'unterminated").is_err());
+    }
+
     #[test]
     fn reads_selected_shortcut_and_preserves_quoted_arguments() {
         let data = b"\x00shortcuts\0\x000\0\x02appid\0\x02\0\0\x80\x01Exe\0first.exe\0\x08\x001\0\x01Exe\0second.exe\0\x00tags\0\x010\0tag\0\x08\x02appid\0\x01\0\0\x80\x01LaunchOptions\0\"my game.nsp\" --play\0\x08\x08\x08";

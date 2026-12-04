@@ -1,6 +1,6 @@
 //! Remote Play Together session host (runs in its own process: `--host-session <appid>`).
 //!
-//! Attaches to the running Steam client through `steamclient64.dll` and drives its internal
+//! Attaches through the platform's native Steam client library and drives its internal
 //! `IClientRemoteClientManager`: creates a Remote Play Together group for the given AppID, creates
 //! guest invite links, keeps the group published and applies per-guest input permissions.
 //! No donor game is involved: the session is bound to whatever AppID the caller passes.
@@ -1159,6 +1159,30 @@ pub fn enable_guest_controller(appid: u32, steam_id: u64, guest_id: u64) -> i32 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arm64_skips_interface_name_and_finds_method_after_serialization() {
+        let mut image = vec![0u8; 0x3000];
+        let interface = b"IClientRemoteClientManager\0";
+        let method = b"BCreateRemotePlayGroup\0";
+        image[0x2100..0x2100 + interface.len()].copy_from_slice(interface);
+        image[0x2200..0x2200 + method.len()].copy_from_slice(method);
+        // The method string can occur more than 260 bytes into the ARM stub.
+        for (at, instruction) in [
+            (0x200, 0xd0000003u32),
+            (0x204, 0x91040063),
+            (0x208, 0xd0000004),
+            (0x20c, 0x91080084),
+        ] {
+            image[at..at + 4].copy_from_slice(&instruction.to_le_bytes());
+        }
+        assert_eq!(
+            arm64_stub_name(&image, 0x80).as_deref(),
+            Some("BCreateRemotePlayGroup")
+        );
+        image[0x100..0x104].copy_from_slice(&0xd65f03c0u32.to_le_bytes());
+        assert_eq!(arm64_stub_name(&image, 0x80), None);
+    }
 
     #[test]
     fn arm64_stub_resolves_forward_and_backward_pages() {

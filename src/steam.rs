@@ -492,9 +492,8 @@ pub fn launch_steam_app(appid: u32, args: &[String]) -> Result<()> {
     #[cfg(unix)]
     {
         #[cfg(target_os = "macos")]
-        let program = SteamInstallation::detect()?
-            .steam_path
-            .join("Steam.AppBundle/Steam/Contents/MacOS/steam_osx");
+        let program = crate::steam_client::library_path(&SteamInstallation::detect()?.steam_path)?
+            .with_file_name("steam_osx");
         #[cfg(target_os = "linux")]
         let program = PathBuf::from("steam");
         std::process::Command::new(program)
@@ -520,26 +519,27 @@ pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
             && let Some(steamapps) = parent.parent()
             && let Some(sa_name) = steamapps.file_name().and_then(|s| s.to_str())
             && sa_name.eq_ignore_ascii_case("steamapps")
+            && let Ok(entries) = std::fs::read_dir(steamapps)
         {
-            let folder_name = current.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if let Ok(entries) = std::fs::read_dir(steamapps) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(fname) = path.file_name().and_then(|s| s.to_str())
-                        && fname.starts_with("appmanifest_")
-                        && fname.ends_with(".acf")
-                        && let Ok(content) = std::fs::read_to_string(&path)
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(fname) = path.file_name().and_then(|s| s.to_str())
+                    && fname.starts_with("appmanifest_")
+                    && fname.ends_with(".acf")
+                    && let Ok(content) = std::fs::read_to_string(&path)
+                {
+                    let folder = content
+                        .lines()
+                        .map(extract_quoted_tokens)
+                        .find(|tokens| tokens.len() == 2 && tokens[0] == "installdir");
+                    if let Some(tokens) = folder
+                        && same_path(&parent.join(&tokens[1]), current)
+                        && let Some(id_str) = fname
+                            .strip_prefix("appmanifest_")
+                            .and_then(|s| s.strip_suffix(".acf"))
+                        && let Ok(id) = id_str.parse::<u32>()
                     {
-                        let low_content = content.to_lowercase();
-                        let target_needle = format!("\"{}\"", folder_name.to_lowercase());
-                        if low_content.contains(&target_needle)
-                            && let Some(id_str) = fname
-                                .strip_prefix("appmanifest_")
-                                .and_then(|s| s.strip_suffix(".acf"))
-                            && let Ok(id) = id_str.parse::<u32>()
-                        {
-                            return Some(id);
-                        }
+                        return Some(id);
                     }
                 }
             }
@@ -566,6 +566,45 @@ pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_paths_keep_native_separators_and_case() {
+        let root = std::env::temp_dir().join(format!("rpf-libraries-{}", std::process::id()));
+        let primary = root.join("Primary");
+        let extra = root.join("Extra Library");
+        std::fs::create_dir_all(primary.join("steamapps")).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let escaped = extra.to_string_lossy().replace('\\', "\\\\");
+        std::fs::write(
+            primary.join("steamapps/libraryfolders.vdf"),
+            format!("\"path\" \"{escaped}\"\n\"path\" \"{escaped}\"\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            SteamInstallation::find_libraries(&primary),
+            [primary, extra]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn detection_matches_install_directory_not_game_title() {
+        let root = std::env::temp_dir().join(format!("rpf-manifest-{}", std::process::id()));
+        let install = root.join("steamapps/common/ActualGame");
+        std::fs::create_dir_all(&install).unwrap();
+        let target = install.join("game");
+        std::fs::write(&target, b"game").unwrap();
+        let manifest = root.join("steamapps/appmanifest_123.acf");
+        std::fs::write(
+            &manifest,
+            "\"name\" \"ActualGame\"\n\"installdir\" \"OtherFolder\"\n",
+        )
+        .unwrap();
+        assert_eq!(detect_target_steam_appid(&target), None);
+        std::fs::write(&manifest, "\"installdir\" \"ActualGame\"\n").unwrap();
+        assert_eq!(detect_target_steam_appid(&target), Some(123));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn bitrate_snapshot_uses_only_the_host_setting() {
