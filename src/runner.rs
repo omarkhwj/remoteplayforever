@@ -269,7 +269,10 @@ fn wait_unless_stopped(duration: Duration, commands: &Receiver<HostCommand>) -> 
 
 /// Command that starts `target` from its own folder (batch files go through cmd.exe).
 pub fn command_for(target: &Path) -> std::process::Command {
-    let target = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+    #[cfg(unix)]
+    let resolved = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+    #[cfg(unix)]
+    let target = resolved.as_path();
     let ext = target
         .extension()
         .and_then(|e| e.to_str())
@@ -277,10 +280,10 @@ pub fn command_for(target: &Path) -> std::process::Command {
         .to_ascii_lowercase();
     let mut command = if cfg!(windows) && (ext == "bat" || ext == "cmd") {
         let mut cmd = std::process::Command::new("cmd.exe");
-        cmd.arg("/c").arg(&target);
+        cmd.arg("/c").arg(target);
         cmd
     } else {
-        std::process::Command::new(&target)
+        std::process::Command::new(target)
     };
     command.current_dir(target.parent().unwrap_or_else(|| Path::new(".")));
     command
