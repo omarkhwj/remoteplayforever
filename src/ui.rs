@@ -348,7 +348,7 @@ impl UI {
         let apps: Vec<_> = steam
             .get_installed_apps()
             .into_iter()
-            .filter(|a| a.executable.is_some())
+            .filter(|a| a.executable.is_some() || (cfg!(unix) && a.install_dir.is_dir()))
             .collect();
         if apps.is_empty() {
             println!(
@@ -389,9 +389,11 @@ impl UI {
         else {
             return;
         };
-        if let Some(ref exe) = app.executable {
-            Self::launch_from_menu(config, exe, &[]);
-        }
+        Self::launch_from_menu(
+            config,
+            app.executable.as_ref().unwrap_or(&app.install_dir),
+            &[],
+        );
     }
 
     fn menu_recent_games(config: &mut Config) {

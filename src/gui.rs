@@ -272,7 +272,7 @@ impl RemotePlayApp {
                 config
                     .recent_games
                     .iter()
-                    .find(|g| g.path.is_file())
+                    .find(|g| g.path.exists())
                     .map(|g| g.path.display().to_string())
             })
             .unwrap_or_default();
@@ -821,8 +821,10 @@ impl RemotePlayApp {
             });
 
             let path = crate::runner::clean_target_path(Path::new(&self.selected_game_path));
-            let has_selected =
-                !self.selected_game_path.trim().is_empty() && crate::platform::is_game_path(&path);
+            let has_selected = !self.selected_game_path.trim().is_empty()
+                && (crate::platform::is_game_path(&path)
+                    || (path.is_dir()
+                        && matches!(LaunchPlan::for_target(&path), LaunchPlan::SteamApp { .. })));
 
             if has_selected {
                 match LaunchPlan::for_target(&path) {
@@ -981,7 +983,7 @@ impl RemotePlayApp {
             .config
             .recent_games
             .iter()
-            .filter(|g| g.path.is_file())
+            .filter(|g| g.path.exists())
             .cloned()
             .collect();
         if recent_games.is_empty() {
@@ -1078,7 +1080,10 @@ impl RemotePlayApp {
         let apps: Vec<_> = self
             .installed_apps
             .iter()
-            .filter(|a| a.executable.is_some() && a.appid != crate::runner::NON_STEAM_SESSION_APPID)
+            .filter(|a| {
+                (a.executable.is_some() || (cfg!(unix) && a.install_dir.is_dir()))
+                    && a.appid != crate::runner::NON_STEAM_SESSION_APPID
+            })
             .filter(|a| query.is_empty() || a.name.to_lowercase().contains(&query))
             .cloned()
             .collect();
@@ -1116,14 +1121,12 @@ impl RemotePlayApp {
                         ui.label(RichText::new(format!("AppID {}", app.appid)).weak().small());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let Some(ref exe) = app.executable else {
-                            return;
-                        };
+                        let target = app.executable.as_ref().unwrap_or(&app.install_dir);
                         if ui
                             .add_enabled(!session_active, egui::Button::new(tr("▶ Play", "▶ Graj")))
                             .clicked()
                         {
-                            let path_str = exe.display().to_string();
+                            let path_str = target.display().to_string();
                             self.selected_game_path = path_str.clone();
                             self.launch_selected(&path_str, "");
                         }

@@ -514,7 +514,11 @@ pub fn launch_steam_app(appid: u32, args: &[String]) -> Result<()> {
 
 /// Detect if a target executable belongs to an installed Steam game and return its genuine AppID.
 pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
-    let target_dir = target_path.parent().unwrap_or_else(|| Path::new("."));
+    let target_dir = if target_path.is_dir() {
+        target_path
+    } else {
+        target_path.parent().unwrap_or_else(|| Path::new("."))
+    };
 
     // 1. Walk up directory tree to find steamapps/appmanifest_*.acf
     let mut current = target_dir;
@@ -608,6 +612,8 @@ mod tests {
         assert_eq!(detect_target_steam_appid(&target), None);
         std::fs::write(&manifest, "\"installdir\" \"ActualGame\"\n").unwrap();
         assert_eq!(detect_target_steam_appid(&target), Some(123));
+        // Proton titles need not have a native executable: launch the installed app through Steam.
+        assert_eq!(detect_target_steam_appid(&install), Some(123));
         std::fs::remove_dir_all(root).unwrap();
     }
 
