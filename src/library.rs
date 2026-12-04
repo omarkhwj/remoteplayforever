@@ -65,10 +65,9 @@ impl LibraryGame {
         }
         let mut args = split_options(&entry.options)?;
         // A shortcut previously configured to launch through RPF already contains the game.
-        if target
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("remoteplayforever.exe"))
-        {
+        if target.file_name().is_some_and(|n| {
+            n.eq_ignore_ascii_case("remoteplayforever.exe") || n == "remoteplayforever"
+        }) {
             if args.first().is_some_and(|a| a == "--run" || a == "-r") {
                 args.remove(0);
             }
@@ -82,11 +81,8 @@ impl LibraryGame {
             }
         }
         ensure!(
-            target.is_file()
-                && target
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
-            "This shortcut needs a Windows game executable."
+            crate::platform::is_game_path(&target),
+            "This shortcut needs a native game executable (or a macOS .app)."
         );
         ensure!(
             start_dir.as_os_str().is_empty() || start_dir.is_dir(),
@@ -178,6 +174,7 @@ fn shortcut(data: &[u8], wanted: u32) -> Result<Shortcut> {
     bail!("Steam shortcut {wanted} was not found in the signed-in account.")
 }
 
+#[cfg(windows)]
 fn split_options(options: &str) -> Result<Vec<String>> {
     use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
     let line: Vec<_> = format!("game {options}")
@@ -205,6 +202,11 @@ fn split_options(options: &str) -> Result<Vec<String>> {
         LocalFree(argv.cast());
         Ok(args)
     }
+}
+
+#[cfg(unix)]
+fn split_options(options: &str) -> Result<Vec<String>> {
+    shlex::split(options).context("Unbalanced quotes in shortcut launch options")
 }
 
 #[cfg(test)]

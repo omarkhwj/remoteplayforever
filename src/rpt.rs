@@ -92,7 +92,19 @@ fn read_u64(bytes: &[u8], off: usize) -> Option<u64> {
 /// Name of the client stub starting at `fn_off` inside a loaded module image: the first
 /// `lea reg, [rip+disp32]` whose target is an identifier-looking string inside the image.
 pub fn stub_name(image: &[u8], fn_off: usize) -> Option<String> {
-    for k in 0..260 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        arm64_stub_name(image, fn_off)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        x64_stub_name(image, fn_off)
+    }
+}
+
+#[cfg(any(not(target_arch = "aarch64"), test))]
+fn x64_stub_name(image: &[u8], fn_off: usize) -> Option<String> {
+    for k in 0..1024 {
         let at = fn_off + k;
         let Some(ins) = image.get(at..at + 7) else {
             break;
@@ -113,7 +125,50 @@ pub fn stub_name(image: &[u8], fn_off: usize) -> Option<String> {
         }
         let letters = raw.iter().filter(|c| c.is_ascii_alphabetic()).count();
         if raw.len() >= 6 && letters >= 4 {
-            return Some(String::from_utf8_lossy(raw).into_owned());
+            let name = String::from_utf8_lossy(raw);
+            if !name.starts_with("IClient") {
+                return Some(name.into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// AArch64 stubs address telemetry strings with ADRP + ADD (page-relative addressing).
+#[cfg(any(target_arch = "aarch64", test))]
+fn arm64_stub_name(image: &[u8], fn_off: usize) -> Option<String> {
+    let mut pages = [None; 32];
+    for at in (fn_off..fn_off.checked_add(2048)?).step_by(4) {
+        let instruction = read_u32(image, at)?;
+        if instruction == 0xd65f03c0 {
+            break;
+        }
+        if instruction & 0x9f00_0000 == 0x9000_0000 {
+            let immediate = ((instruction >> 29) & 3) | (((instruction >> 5) & 0x7ffff) << 2);
+            let signed = ((immediate << 11) as i32 >> 11) as i64;
+            pages[(instruction & 31) as usize] = Some((at as i64 & !4095) + (signed << 12));
+        } else if instruction & 0xffc0_0000 == 0x9100_0000 {
+            let register = ((instruction >> 5) & 31) as usize;
+            if let Some(page) = pages[register] {
+                let target = page + ((instruction >> 10) & 0xfff) as i64;
+                if target >= 0
+                    && let Some(tail) = image.get(target as usize..)
+                {
+                    let raw = &tail[..tail.len().min(96)];
+                    if let Some(end) = raw.iter().position(|&c| c == 0) {
+                        let raw = &raw[..end];
+                        if raw.len() >= 6
+                            && raw.iter().all(|&c| (33..=126).contains(&c))
+                            && raw.iter().filter(|c| c.is_ascii_alphabetic()).count() >= 4
+                        {
+                            let name = String::from_utf8_lossy(raw);
+                            if !name.starts_with("IClient") {
+                                return Some(name.into_owned());
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     None
@@ -121,6 +176,15 @@ pub fn stub_name(image: &[u8], fn_off: usize) -> Option<String> {
 
 /// Map method name -> vtable index for the vtable at `vtable_off` in a module loaded at `base`.
 pub fn scan_vtable_names(image: &[u8], base: usize, vtable_off: usize) -> HashMap<String, usize> {
+    scan_names_with(image, base, vtable_off, stub_name)
+}
+
+fn scan_names_with(
+    image: &[u8],
+    base: usize,
+    vtable_off: usize,
+    name: impl Fn(&[u8], usize) -> Option<String>,
+) -> HashMap<String, usize> {
     let mut map = HashMap::new();
     for i in 0..400 {
         let Some(func) = read_u64(image, vtable_off + i * 8) else {
@@ -130,7 +194,7 @@ pub fn scan_vtable_names(image: &[u8], base: usize, vtable_off: usize) -> HashMa
         if func < base || func >= base + image.len() {
             break;
         }
-        if let Some(name) = stub_name(image, func - base) {
+        if let Some(name) = name(image, func - base) {
             map.entry(name).or_insert(i);
         }
     }
@@ -228,6 +292,7 @@ type BGetCallbackFn = unsafe extern "C" fn(i32, *mut CallbackMsg) -> u8;
 type FreeLastCallbackFn = unsafe extern "C" fn(i32);
 
 struct Host {
+    _connection: crate::steam_client::Connection,
     rcm: *mut c_void,
     names: HashMap<String, usize>,
     pipe: i32,
@@ -243,6 +308,13 @@ struct Host {
     guest_connected: bool,
     overlay_refreshed: bool,
     bitrate_override: Option<BitrateOverride>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // The override calls Steam during Drop, so restore it before the connection is released.
+        self.bitrate_override.take();
+    }
 }
 
 type SetBitrateFn = unsafe extern "C" fn(*mut c_void, i32);
@@ -318,83 +390,22 @@ fn status(msg: impl Into<String>) {
 
 impl Host {
     fn attach(appid: u32, desktop_stream: bool, inputs: GuestInputs) -> Result<Self, String> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::LibraryLoader::{
-            GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
-        };
-
-        let steam = crate::steam::SteamInstallation::detect().map_err(|e| e.to_string())?;
-        let dll = steam.steam_path.join("steamclient64.dll");
-        if !dll.exists() {
-            return Err(format!(
-                "{} {}",
-                tr("Not found:", "Nie znaleziono"),
-                dll.display()
-            ));
-        }
-        // steamclient64.dll resolves its own dependencies (tier0_s64.dll, ...) relative to the Steam dir.
-        let _ = std::env::set_current_dir(&steam.steam_path);
-        let wide: Vec<u16> = dll
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
+        let connection = crate::steam_client::Connection::open(c"SteamClient019")
+            .map_err(|e| format!("{e:#}"))?;
+        let pipe = connection.pipe;
         unsafe {
-            let module = LoadLibraryExW(
-                wide.as_ptr(),
-                std::ptr::null_mut(),
-                LOAD_WITH_ALTERED_SEARCH_PATH,
-            );
-            if module.is_null() {
-                return Err(tr(
-                    "Could not load steamclient64.dll",
-                    "Nie udało się załadować steamclient64.dll",
-                )
-                .into());
-            }
-            let export = |name: &[u8]| {
-                GetProcAddress(module, name.as_ptr()).ok_or_else(|| {
-                    format!(
-                        "{} {}",
-                        tr(
-                            "steamclient64.dll does not export",
-                            "steamclient64.dll nie eksportuje"
-                        ),
-                        String::from_utf8_lossy(&name[..name.len() - 1])
-                    )
-                })
-            };
-            let create_interface: CreateInterfaceFn =
-                std::mem::transmute(export(b"CreateInterface\0")?);
-            let bget: BGetCallbackFn = std::mem::transmute(export(b"Steam_BGetCallback\0")?);
-            let bfree: FreeLastCallbackFn =
-                std::mem::transmute(export(b"Steam_FreeLastCallback\0")?);
-
-            let client = create_interface(c"SteamClient019".as_ptr(), std::ptr::null_mut());
-            if client.is_null() {
-                return Err(unsupported("SteamClient019"));
-            }
-            let create_pipe: unsafe extern "C" fn(*mut c_void) -> i32 =
-                std::mem::transmute(vfn(client, 0));
-            let connect_user: unsafe extern "C" fn(*mut c_void, i32) -> i32 =
-                std::mem::transmute(vfn(client, 2));
-            let pipe = create_pipe(client);
-            if pipe == 0 {
-                return Err(tr(
-                    "Steam is not running. Start Steam and sign in.",
-                    "Steam nie jest uruchomiony. Uruchom Steam i zaloguj się.",
-                )
-                .into());
-            }
-            if connect_user(client, pipe) == 0 {
-                return Err(tr(
-                    "Nobody is signed in to Steam. Sign in and try again.",
-                    "Brak zalogowanego użytkownika Steam. Zaloguj się w Steam.",
-                )
-                .into());
-            }
-
+            let create_interface: CreateInterfaceFn = *connection
+                .library
+                .get(b"CreateInterface\0")
+                .map_err(|e| e.to_string())?;
+            let bget: BGetCallbackFn = *connection
+                .library
+                .get(b"Steam_BGetCallback\0")
+                .map_err(|e| e.to_string())?;
+            let bfree: FreeLastCallbackFn = *connection
+                .library
+                .get(b"Steam_FreeLastCallback\0")
+                .map_err(|e| e.to_string())?;
             let engine = create_interface(
                 c"CLIENTENGINE_INTERFACE_VERSION005".as_ptr(),
                 std::ptr::null_mut(),
@@ -413,13 +424,41 @@ impl Host {
                 .into());
             }
 
-            let base = module as usize;
-            let image = module_image(base).ok_or_else(|| unsupported("PE header"))?;
+            #[cfg(windows)]
+            let (base, image) = {
+                use windows_sys::Win32::System::LibraryLoader::{
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleHandleExW,
+                };
+                let mut module = std::ptr::null_mut();
+                if GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                        | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    create_interface as *const u16,
+                    &mut module,
+                ) == 0
+                {
+                    return Err(unsupported("Steam module"));
+                }
+                let base = module as usize;
+                (
+                    base,
+                    module_image(base)
+                        .ok_or_else(|| unsupported("PE header"))?
+                        .to_vec(),
+                )
+            };
+            #[cfg(unix)]
+            let (base, image) = crate::steam_client::module_image(
+                &connection.path,
+                create_interface as *const c_void,
+            )
+            .map_err(|e| e.to_string())?;
             let vtable = *(rcm as *const usize);
             if vtable < base || vtable >= base + image.len() {
                 return Err(unsupported("IClientEngine layout"));
             }
-            let names = scan_vtable_names(image, base, vtable - base);
+            let names = scan_vtable_names(&image, base, vtable - base);
             log(&format!(
                 "rpt: resolved {} IClientRemoteClientManager methods by name",
                 names.len()
@@ -444,6 +483,7 @@ impl Host {
             };
 
             Ok(Self {
+                _connection: connection,
                 rcm,
                 names,
                 pipe,
@@ -902,6 +942,7 @@ impl Host {
 }
 
 /// The loaded module as a byte slice (`SizeOfImage` from its PE header).
+#[cfg(windows)]
 unsafe fn module_image(base: usize) -> Option<&'static [u8]> {
     unsafe {
         let header = std::slice::from_raw_parts(base as *const u8, 0x1000);
@@ -915,6 +956,32 @@ unsafe fn module_image(base: usize) -> Option<&'static [u8]> {
         let size = read_u32(header, pe + 0x50)? as usize;
         Some(std::slice::from_raw_parts(base as *const u8, size))
     }
+}
+
+/// Validate the native interfaces without creating a group, invite link, or stream.
+pub fn diagnose() -> anyhow::Result<()> {
+    let host = Host::attach(
+        480,
+        false,
+        GuestInputs {
+            keyboard: false,
+            mouse: false,
+            controller: false,
+        },
+    )
+    .map_err(anyhow::Error::msg)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "platform": std::env::consts::OS,
+            "architecture": std::env::consts::ARCH,
+            "signed_in": crate::steam::active_user() != 0,
+            "running_appid": crate::steam::running_appid(),
+            "remote_play_methods": host.names.len(),
+            "required_methods": REQUIRED_METHODS,
+        })
+    );
+    Ok(())
 }
 
 /// Entry point of `--host-session`. Returns the process exit code.
@@ -1094,6 +1161,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn arm64_stub_resolves_forward_and_backward_pages() {
+        let mut image = vec![0u8; 0x4000];
+        let name = b"BCreateRemotePlayGroup\0";
+        image[0x2340..0x2340 + name.len()].copy_from_slice(name);
+        // adrp x2, +0x2000; add x2, x2, #0x340
+        image[0x100..0x104].copy_from_slice(&0xd0000002u32.to_le_bytes());
+        image[0x104..0x108].copy_from_slice(&0x910d0042u32.to_le_bytes());
+        assert_eq!(
+            arm64_stub_name(&image, 0x100).as_deref(),
+            Some("BCreateRemotePlayGroup")
+        );
+        // adrp x2, -0x1000, from page 0x3000
+        image[0x3100..0x3104].copy_from_slice(&0xf0ffffe2u32.to_le_bytes());
+        image[0x3104..0x3108].copy_from_slice(&0x910d0042u32.to_le_bytes());
+        assert_eq!(
+            arm64_stub_name(&image, 0x3100).as_deref(),
+            Some("BCreateRemotePlayGroup")
+        );
+        assert_eq!(arm64_stub_name(&image, 0x3ffc), None);
+    }
+
+    #[test]
     fn bitrate_is_restored_on_scope_exit_and_unwind() {
         use std::sync::atomic::{AtomicI32, Ordering};
         unsafe extern "C" fn set_value(ptr: *mut c_void, value: i32) {
@@ -1182,11 +1271,11 @@ mod tests {
     fn stub_name_follows_rip_relative_lea() {
         let image = fake_image();
         assert_eq!(
-            stub_name(&image, 0x200).as_deref(),
+            x64_stub_name(&image, 0x200).as_deref(),
             Some("BCreateRemotePlayGroup")
         );
         assert_eq!(
-            stub_name(&image, 0x300).as_deref(),
+            x64_stub_name(&image, 0x300).as_deref(),
             Some("GetLocalRemotePlayTogetherGroupID")
         );
     }
@@ -1194,8 +1283,8 @@ mod tests {
     #[test]
     fn stub_name_none_without_string_and_at_image_end() {
         let image = vec![0xCCu8; 0x400];
-        assert_eq!(stub_name(&image, 0x10), None);
-        assert_eq!(stub_name(&image, 0x3FE), None);
+        assert_eq!(x64_stub_name(&image, 0x10), None);
+        assert_eq!(x64_stub_name(&image, 0x3FE), None);
     }
 
     #[test]
@@ -1203,13 +1292,13 @@ mod tests {
         let mut image = vec![0u8; 0x400];
         put(&mut image, 0x10, &[0x48, 0x8D, 0x05]);
         put(&mut image, 0x13, &0x7000_0000i32.to_le_bytes());
-        assert_eq!(stub_name(&image, 0x10), None);
+        assert_eq!(x64_stub_name(&image, 0x10), None);
     }
 
     #[test]
     fn vtable_scan_maps_names_and_stops_at_foreign_pointer() {
         let image = fake_image();
-        let map = scan_vtable_names(&image, BASE, 0x100);
+        let map = scan_names_with(&image, BASE, 0x100, x64_stub_name);
         assert_eq!(map.len(), 2);
         assert_eq!(map["BCreateRemotePlayGroup"], 0);
         assert_eq!(map["GetLocalRemotePlayTogetherGroupID"], 1);

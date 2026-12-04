@@ -1,21 +1,29 @@
 //! Local-only Steam overlay prototype. The Steam plugin can only control the MKW test shortcut.
 
 use crate::config::Config;
-use crate::session::{GuestInputs, HostCommand, HostEvent, Session};
+#[cfg(windows)]
+use crate::session::{GuestInputs, Session};
+use crate::session::{HostCommand, HostEvent};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
+#[cfg(windows)]
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::ptr::null;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, OpenProcess, PROCESS_INFORMATION, PROCESS_SYNCHRONIZE,
     STARTUPINFOW, WaitForSingleObject,
 };
 
+#[cfg(windows)]
 const MKW_GAME_ID: u64 = 11084762261124808704;
 
 fn mailbox(pid: u32) -> PathBuf {
@@ -28,8 +36,10 @@ const ACTIONS: [(&str, HostCommand); 3] = [
     ("motion-off", HostCommand::SetMotion(false)),
 ];
 
+#[cfg(windows)]
 struct GameProcess(HANDLE);
 
+#[cfg(windows)]
 impl GameProcess {
     fn open(pid: u32) -> Result<Self> {
         ensure!(pid != 0, "Missing Steam overlay process ID");
@@ -65,12 +75,14 @@ impl GameProcess {
     }
 }
 
+#[cfg(windows)]
 impl Drop for GameProcess {
     fn drop(&mut self) {
         unsafe { CloseHandle(self.0) };
     }
 }
 
+#[cfg(windows)]
 fn spawn_host(pid: u32) -> Result<()> {
     let exe = std::env::current_exe()?;
     let wide_exe: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
@@ -114,9 +126,14 @@ fn spawn_host(pid: u32) -> Result<()> {
 pub fn dispatch(pid: u32, action: &str) -> Result<()> {
     let dir = mailbox(pid);
     if action == "start-desktop" {
-        let _game = GameProcess::open(pid)?;
-        fs::create_dir_all(&dir)?;
-        spawn_host(pid)?;
+        #[cfg(windows)]
+        {
+            let _game = GameProcess::open(pid)?;
+            fs::create_dir_all(&dir)?;
+            spawn_host(pid)?;
+        }
+        #[cfg(unix)]
+        anyhow::bail!("Use the Library launch button on this platform.");
     } else if let Some(value) = action.strip_prefix("bitrate-") {
         let mbps = value.parse::<u32>()?;
         Config::stream_bitrate_kbps(mbps)?;
@@ -171,6 +188,7 @@ impl State {
     }
 }
 
+#[cfg(windows)]
 pub fn run(pid: u32, config: &Config) -> Result<()> {
     let dir = mailbox(pid);
     let _lock = OpenOptions::new()
@@ -208,6 +226,7 @@ pub fn run(pid: u32, config: &Config) -> Result<()> {
     result
 }
 
+#[cfg(windows)]
 fn run_session(pid: u32, dir: &Path, state: &mut State) -> Result<()> {
     let game = GameProcess::open(pid)?;
     let inputs = GuestInputs {
@@ -256,6 +275,11 @@ fn run_session(pid: u32, dir: &Path, state: &mut State) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+pub fn run(_pid: u32, _config: &Config) -> Result<()> {
+    anyhow::bail!("Use --library-launch on this platform.")
 }
 
 /// A library launch owns its game and hosts on the native Steam overlay. No eframe window is created.

@@ -20,10 +20,7 @@ const LAUNCHER_HANDOFF: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(300);
 
 pub fn get_log_path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("RemotePlayForever");
+    let dir = crate::platform::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     dir.join("launch.log")
 }
@@ -270,7 +267,7 @@ pub fn command_for(target: &Path) -> std::process::Command {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mut command = if ext == "bat" || ext == "cmd" {
+    let mut command = if cfg!(windows) && (ext == "bat" || ext == "cmd") {
         let mut cmd = std::process::Command::new("cmd.exe");
         cmd.arg("/c").arg(target);
         cmd
@@ -486,6 +483,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn batch_files_run_through_cmd_from_their_own_folder() {
         let bat = command_for(Path::new(r"C:\Gry\Gra\start.bat"));
         assert_eq!(bat.get_program(), "cmd.exe");

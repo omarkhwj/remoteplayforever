@@ -147,6 +147,7 @@ impl Session {
 
     /// Remote Play takes a native AppID here. A shortcut uses the desktop group
     /// (0), while Steam Input uses the full shortcut GameID.
+    #[cfg(windows)]
     pub fn start_for_shortcut(game_id: u64, inputs: GuestInputs) -> Result<Self> {
         Self::start_with_game_id(0, true, inputs, Some(game_id), true)
     }
