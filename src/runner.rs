@@ -293,12 +293,24 @@ pub fn command_for(target: &Path) -> std::process::Command {
     command
 }
 
+fn external_overlay_game_id(shortcut_appid: Option<u32>) -> u64 {
+    if cfg!(target_os = "macos")
+        && let Some(appid) = shortcut_appid
+    {
+        // Steam Input indexes a Library shortcut by its full CGameID. Its
+        // upper word contains the shortcut AppID and its type byte is 2.
+        return (u64::from(appid) << 32) | 0x0200_0000;
+    }
+    u64::from(NON_STEAM_OVERLAY_APPID)
+}
+
 /// Start a non-Steam game through the overlay launcher (see `overlay.rs`), which stays alive
 /// exactly as long as the game does.
 fn spawn_external(
     target: &Path,
     args: &[String],
     start_dir: Option<&Path>,
+    shortcut_appid: Option<u32>,
 ) -> Result<std::process::Child> {
     let exe = std::env::current_exe().context("current_exe")?;
     let mut command = std::process::Command::new(exe);
@@ -307,7 +319,7 @@ fn spawn_external(
     }
     command
         .arg("--overlay-launch")
-        .arg(NON_STEAM_OVERLAY_APPID.to_string())
+        .arg(external_overlay_game_id(shortcut_appid).to_string())
         .arg(target)
         .args(args);
     #[cfg(windows)]
@@ -377,7 +389,8 @@ fn run_launch(
                 tr("Starting", "Uruchamianie"),
                 target.display()
             ));
-            let child = spawn_external(target, args, game.start_dir.as_deref())?;
+            let child =
+                spawn_external(target, args, game.start_dir.as_deref(), game.shortcut_appid)?;
             log(&format!("Child process spawned, PID: {}", child.id()));
             Game::Child {
                 child,
@@ -529,6 +542,16 @@ mod tests {
         let exe = command_for(Path::new(r"C:\Gry\Gra\gra.exe"));
         assert_eq!(exe.get_program(), r"C:\Gry\Gra\gra.exe");
         assert_eq!(exe.get_args().count(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_shortcuts_keep_the_full_steam_input_game_id() {
+        assert_eq!(
+            external_overlay_game_id(Some(0x9fbe_d957)),
+            0x9fbe_d957_0200_0000
+        );
+        assert_eq!(external_overlay_game_id(None), 480);
     }
 
     #[test]

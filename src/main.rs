@@ -83,7 +83,7 @@ struct Cli {
 
     /// Internal: start a non-Steam game with the Steam overlay under the given game id
     #[arg(long, hide = true, value_name = "GAMEID")]
-    overlay_launch: Option<u32>,
+    overlay_launch: Option<u64>,
 
     /// Internal (session host): stream the desktop instead of the game window
     #[arg(long, hide = true)]

@@ -9,6 +9,7 @@ pub struct LibraryGame {
     pub target: PathBuf,
     pub args: Vec<String>,
     pub plan: LaunchPlan,
+    pub shortcut_appid: Option<u32>,
     pub native_overlay: bool,
     pub start_dir: Option<PathBuf>,
 }
@@ -18,6 +19,7 @@ impl LibraryGame {
         let target = crate::runner::clean_target_path(&target);
         Self {
             plan: LaunchPlan::for_target(&target),
+            shortcut_appid: None,
             native_overlay: false,
             target,
             args,
@@ -46,6 +48,7 @@ impl LibraryGame {
                 target: app.executable.unwrap_or(app.install_dir),
                 args: vec![],
                 plan: LaunchPlan::SteamApp { appid },
+                shortcut_appid: None,
                 native_overlay: true,
                 start_dir: None,
             });
@@ -92,6 +95,7 @@ impl LibraryGame {
             target,
             args,
             plan: LaunchPlan::External,
+            shortcut_appid: Some(appid),
             native_overlay: true,
             start_dir: (!start_dir.as_os_str().is_empty()).then_some(start_dir),
         })
