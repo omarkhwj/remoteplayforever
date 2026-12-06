@@ -303,7 +303,7 @@ pub fn run_library(appid: u32, config: &Config, launch_attempt: Option<String>) 
         active: true,
         library_appid: Some(appid),
         launch_attempt,
-        overlay_appid: Some(game.plan.session_appid()),
+        overlay_appid: Some(game.plan.overlay_appid(game.shortcut_appid)),
         group_id: None,
         status: "Starting Remote Play Together…".into(),
         error: None,

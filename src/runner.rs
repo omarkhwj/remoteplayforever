@@ -85,6 +85,17 @@ impl LaunchPlan {
         }
     }
 
+    /// Steam's overlay identifies the running game separately from the group used for invitations.
+    pub fn overlay_appid(&self, shortcut_appid: Option<u32>) -> u32 {
+        match self {
+            Self::SteamApp { appid } => *appid,
+            Self::External if cfg!(target_os = "macos") => {
+                shortcut_appid.unwrap_or(NON_STEAM_OVERLAY_APPID)
+            }
+            Self::External => NON_STEAM_OVERLAY_APPID,
+        }
+    }
+
     pub fn desktop_stream(&self) -> bool {
         matches!(self, LaunchPlan::External)
     }
@@ -299,14 +310,12 @@ pub fn command_for(target: &Path) -> std::process::Command {
 }
 
 fn external_overlay_game_id(shortcut_appid: Option<u32>) -> u64 {
-    if cfg!(target_os = "macos")
-        && let Some(appid) = shortcut_appid
-    {
-        // Steam Input indexes a Library shortcut by its full CGameID. Its
-        // upper word contains the shortcut AppID and its type byte is 2.
-        return (u64::from(appid) << 32) | 0x0200_0000;
+    let appid = u64::from(LaunchPlan::External.overlay_appid(shortcut_appid));
+    if cfg!(target_os = "macos") && shortcut_appid.is_some() {
+        // Steam Input indexes shortcuts by their 64-bit CGameID with type byte 2.
+        return (appid << 32) | 0x0200_0000;
     }
-    u64::from(NON_STEAM_OVERLAY_APPID)
+    appid
 }
 
 /// Start a non-Steam game through the overlay launcher (see `overlay.rs`), which stays alive
@@ -565,6 +574,22 @@ mod tests {
         assert_eq!(plan, LaunchPlan::External);
         assert_eq!(plan.session_appid(), NON_STEAM_SESSION_APPID);
         assert!(plan.desktop_stream());
+    }
+
+    #[test]
+    fn overlay_uses_the_game_identity_even_for_a_desktop_group() {
+        let shortcut = Some(0x9fbe_d957);
+        assert_eq!(LaunchPlan::External.overlay_appid(None), 480);
+        assert_eq!(
+            LaunchPlan::SteamApp { appid: 1118310 }.overlay_appid(shortcut),
+            1118310
+        );
+        let expected = if cfg!(target_os = "macos") {
+            0x9fbe_d957
+        } else {
+            480
+        };
+        assert_eq!(LaunchPlan::External.overlay_appid(shortcut), expected);
     }
 
     #[test]
