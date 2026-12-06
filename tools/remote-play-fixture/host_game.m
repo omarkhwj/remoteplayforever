@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <GameController/GameController.h>
+#import <GameController/GCSyntheticDeviceKeys.h>
 #import <IOKit/hid/IOHIDManager.h>
 #import <MetalKit/MetalKit.h>
 #import <dlfcn.h>
@@ -43,6 +45,24 @@ static void controller_connected(void *context, IOReturn result, void *sender,
         result);
 }
 
+static void observe_controller(GCController *controller) {
+  GCExtendedGamepad *pad = controller.extendedGamepad;
+  if (!pad)
+    return;
+  NSString *source =
+      [NSString stringWithFormat:@"%@ [%p]", controller.vendorName, controller];
+  NSLog(@"GameController connected %@", source);
+  NSDictionary<NSString *, GCControllerButtonInput *> *buttons =
+      @{@"A" : pad.buttonA, @"B" : pad.buttonB, @"X" : pad.buttonX};
+  [buttons enumerateKeysAndObjectsUsingBlock:^(
+               NSString *name, GCControllerButtonInput *button, BOOL *stop) {
+    button.pressedChangedHandler =
+        ^(GCControllerButtonInput *input, float value, BOOL pressed) {
+          NSLog(@"GameController %@ button=%@ state=%d", source, name, pressed);
+        };
+  }];
+}
+
 int main(void) {
   @autoreleasepool {
     NSApplication *app = NSApplication.sharedApplication;
@@ -66,9 +86,24 @@ int main(void) {
     NSLog(@"Steam overlay loaded=%d",
           dlsym(RTLD_DEFAULT, "IsOverlayEnabled") != NULL);
 
+    [NSNotificationCenter.defaultCenter
+        addObserverForName:GCControllerDidConnectNotification
+                    object:nil
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) {
+                  observe_controller(note.object);
+                }];
+    for (GCController *controller in GCController.controllers)
+      observe_controller(controller);
+
+    // GameController handles its own devices. Exclude Apple's synthetic HID
+    // duplicates before IOKit constructs them; construction can block before
+    // the matching callback has an opportunity to inspect the device.
     IOHIDManagerRef manager = IOHIDManagerCreate(NULL, 0);
     IOHIDManagerSetDeviceMatching(
         manager, (__bridge CFDictionaryRef) @{
+          @kIOProviderClassKey : @kIOHIDDeviceKey,
+          @kIOHIDGCSyntheticDeviceKey : @NO,
           @kIOHIDDeviceUsagePageKey : @(kHIDPage_GenericDesktop),
           @kIOHIDDeviceUsageKey : @(kHIDUsage_GD_GamePad)
         });

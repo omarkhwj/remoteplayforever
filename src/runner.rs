@@ -111,6 +111,8 @@ pub struct ActiveLaunch {
     commands: Sender<HostCommand>,
     pub plan: LaunchPlan,
     pub game_name: String,
+    #[cfg(target_os = "macos")]
+    pub capture_consent_hint: Option<String>,
 }
 
 impl ActiveLaunch {
@@ -173,6 +175,8 @@ pub fn start_planned_launch(
         );
     }
 
+    #[cfg(target_os = "macos")]
+    let capture_consent_hint = crate::platform::capture_consent_hint(target);
     let plan = game.plan;
     let args = &game.args;
     let game_name = target
@@ -200,6 +204,8 @@ pub fn start_planned_launch(
         commands,
         plan,
         game_name,
+        #[cfg(target_os = "macos")]
+        capture_consent_hint,
     })
 }
 

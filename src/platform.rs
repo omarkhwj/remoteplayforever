@@ -65,6 +65,35 @@ pub fn executable_path(path: &Path) -> Result<PathBuf> {
     Ok(path.to_owned())
 }
 
+/// Match the name on ReplayKit's system prompt to the app the host selected.
+#[cfg(target_os = "macos")]
+pub fn capture_consent_hint(target: &Path) -> Option<String> {
+    let bundle = target
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|ext| ext == "app"))?;
+    let info = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    let id = info
+        .as_dictionary()?
+        .get("CFBundleIdentifier")?
+        .as_string()?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return None;
+    }
+    let name = bundle.file_stem()?.to_str()?;
+    Some(format!(
+        "{} {name} ({id}). {}",
+        crate::i18n::tr("Sharing", "Udostępnianie gry"),
+        crate::i18n::tr(
+            "macOS may show this identifier with a process number when asking to capture the game. Keep the game open when inviting another guest.",
+            "macOS może wyświetlić ten identyfikator z numerem procesu, pytając o zgodę na przechwytywanie gry. Zapraszając kolejnego gościa, pozostaw grę otwartą."
+        )
+    ))
+}
+
 pub fn is_game_path(path: &Path) -> bool {
     #[cfg(windows)]
     return path
@@ -125,12 +154,22 @@ mod tests {
             "CFBundleExecutable".into(),
             plist::Value::String("Game With Spaces".into()),
         );
+        fields.insert(
+            "CFBundleIdentifier".into(),
+            plist::Value::String("org.example.Game".into()),
+        );
         plist::Value::Dictionary(fields.clone())
             .to_file_binary(root.join("Contents/Info.plist"))
             .unwrap();
         assert_eq!(
             super::executable_path(&root).unwrap(),
             root.join("Contents/MacOS/Game With Spaces")
+        );
+        let hint = super::capture_consent_hint(&root).unwrap();
+        assert!(hint.contains("org.example.Game"));
+        assert_eq!(
+            super::capture_consent_hint(&super::executable_path(&root).unwrap()),
+            Some(hint)
         );
         fields.insert(
             "CFBundleExecutable".into(),

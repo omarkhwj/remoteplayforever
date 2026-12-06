@@ -548,6 +548,11 @@ impl RemotePlayApp {
                 return;
             }
 
+            #[cfg(target_os = "macos")]
+            if let Some(hint) = &session.launch.capture_consent_hint {
+                ui.label(hint);
+            }
+
             if let Some(link) = session.view.link.clone() {
                 ui.add_space(4.0);
                 ui.label(RichText::new(tr("Guest link", "Link dla gościa")).strong());

@@ -153,6 +153,10 @@ impl UI {
                 .yellow()
             ),
         }
+        #[cfg(target_os = "macos")]
+        if let Some(hint) = &launch.capture_consent_hint {
+            println!("  {hint}");
+        }
         let allowed: Vec<&str> = [
             (inputs.keyboard, tr("keyboard", "klawiatura")),
             (inputs.mouse, tr("mouse", "mysz")),

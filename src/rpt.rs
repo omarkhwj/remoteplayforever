@@ -679,7 +679,10 @@ impl Host {
         }
         self.discover_guests(payload);
         if CB_MEMBERSHIP.contains(&id) {
-            let refresh = !self.native_overlay && !self.overlay_refreshed;
+            // On macOS the standalone app already exposes the invite. Opening the
+            // overlay on membership changes takes controller focus from the game.
+            let refresh =
+                !cfg!(target_os = "macos") && !self.native_overlay && !self.overlay_refreshed;
             self.publish_group(refresh);
         }
     }
@@ -1067,7 +1070,9 @@ pub fn run_host(
             "Tworzenie linku zaproszenia...",
         ));
         host.add_guest_link();
-        host.show_overlay();
+        if !cfg!(target_os = "macos") {
+            host.show_overlay();
+        }
     }
     emit(HostEvent::Ready { group_id: group });
 
