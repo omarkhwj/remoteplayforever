@@ -9,8 +9,7 @@ use crate::session::{GuestInputs, HostCommand, HostEvent, Session};
 /// Identity used to load Steam's overlay into an external game; video uses desktop streaming.
 const NON_STEAM_OVERLAY_APPID: u32 = 480;
 
-/// macOS Steam creates a group for 480 but does not return guest invite links for it.
-/// Its desktop group (0) returns links independently of the game's overlay identity.
+/// The macOS desktop group can issue invites independently of the game's overlay identity.
 #[cfg(target_os = "macos")]
 pub const NON_STEAM_SESSION_APPID: u32 = 0;
 #[cfg(not(target_os = "macos"))]
