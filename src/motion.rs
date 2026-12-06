@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a connected Remote Play guest"]
+    #[ignore = "requires a guest with an active gyro alternating between motion and rest"]
     fn live_motion_socket() {
         let port = UdpSocket::bind("127.0.0.1:0")
             .unwrap()
@@ -445,16 +445,31 @@ mod tests {
         sub[8..12].copy_from_slice(&crc.to_le_bytes());
         client.send_to(&sub, &addr).unwrap();
         let mut got = 0;
-        for _ in 0..100 {
+        let mut first = [None::<[f32; 3]>; 4];
+        let mut changed = false;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(4) {
             bridge.tick(true).unwrap();
             let mut buf = [0; 128];
             if let Ok(100) = client.recv(&mut buf) {
                 assert_eq!(&buf[..4], b"DSUS");
+                let slot = usize::from(buf[20]);
+                let gyro = std::array::from_fn(|i| {
+                    let start = 88 + 4 * i;
+                    f32::from_le_bytes(buf[start..start + 4].try_into().unwrap())
+                });
+                assert!(gyro.iter().all(|value| value.is_finite()));
+                let baseline = *first[slot].get_or_insert(gyro);
+                changed |= gyro.iter().zip(baseline).any(|(a, b)| (*a - b).abs() > 1.);
                 got += 1;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         println!("Live guest packets received: {got}");
         assert!(got > 0, "no guest motion packets received");
+        assert!(
+            changed,
+            "packets arrived, but guest gyro values did not change by 1 degree/s"
+        );
     }
 }

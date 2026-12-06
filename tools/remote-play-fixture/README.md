@@ -17,3 +17,5 @@ This fixture sends a known button sequence from a Linux Steam Link guest. A smal
 5. To test guest management separately, open the host Steam overlay, change the guest's controller permission, return focus to the game and repeat. With access disabled, the game should receive no button events. With access restored, the sequence should return. End the RPF session and verify the guest disconnects.
 
 When a run fails, record the host and guest versions, the message on the guest, and the last stage that passed. Keep invite links and account details out of shared test logs.
+
+For motion, use a guest controller with a gyro. Alternate rotation and rest while running `cargo test live_motion_socket -- --ignored --nocapture` on the signed-in host. The test requires the gyro on the same guest slot to change by more than 1 degree/s. The Xbox button fixture has no sensor. A motion test can use a virtual DualShock 4 with a known gyro sequence, verified separately with SDL on the guest.

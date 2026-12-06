@@ -4,11 +4,13 @@ The native helper and the Millennium plugin can now be built for macOS and Linux
 
 ## Validation status
 
-- macOS Apple Silicon: local tests pass; the signed-in desktop Steam client resolves 151 Remote Play methods. A standalone non-Steam session produced an invite and connected a guest, who confirmed desktop video and game audio. Group creation and teardown also passed separate local checks. The motion worker initializes and shuts down successfully; no guest motion data has been tested.
+- macOS Apple Silicon: local tests pass; the signed-in desktop Steam client resolves 151 Remote Play methods. A standalone non-Steam session produced an invite and connected a guest, who confirmed desktop video and game audio. Group creation and teardown also passed separate local checks. The motion worker initializes and shuts down successfully.
 - macOS Intel: the x86_64 helper resolves the same interfaces when run through Rosetta on Apple Silicon. This is not a test on physical Intel hardware.
 - Linux: build and automated tests are covered by CI. A signed-in Linux host with a connected guest has not been tested.
 - A Linux Steam Link guest sent A–B–A–X and both shoulder buttons to Mario Party on Apple Silicon. With the game in front and its Steam shortcut’s Gamepad layout active, the Mac received the full sequence on Steam’s virtual Xbox controller. A diagnostic NXNative build read the buttons through HID and the guest advanced from the title to the player-count menu with L + R. In the unmodified NX2Apple controller backend, GameController announced the pad but delivered no button events during the same test.
-- The macOS standalone helper leaves the overlay closed when guests join. Use Shift+Tab when you want to manage a guest, then close the overlay to return input to the game. Native overlay guest management, guest motion forwarding, and Linux hosting still need verification. The [controller fixture](../tools/remote-play-fixture/README.md) can repeat the guest input check without a second person.
+- The macOS standalone helper leaves the overlay closed when guests join. Use Shift+Tab when you want to manage a guest, then close the overlay to return input to the game. Native overlay guest management and Linux hosting still need verification. The [controller fixture](../tools/remote-play-fixture/README.md) can repeat the guest input check without a second person.
+
+- **Guest motion on macOS.** A Linux Steam Link guest with a virtual DualShock 4 measured rotations of about +7.09 and −7.09 rad/s and sent working buttons to Mario Party. The Mac identified the remote controller as a PS4 pad, but Steam Input returned zero on every accelerometer and gyro axis across 600 samples. RPF’s Cemuhook receiver also saw zeros. Motion did not reach the game on this setup. The NX2Apple build uses Apple GameController or supported HID motion reports and has no native Cemuhook receiver.
 
 The Steam interfaces are undocumented and change across client releases. Run `remoteplayforever --diagnose-steam` to check the installed client without creating an invite or starting a stream.
 
