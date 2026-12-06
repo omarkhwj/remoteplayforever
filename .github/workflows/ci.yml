@@ -18,36 +18,55 @@ env:
 
 jobs:
   check:
-    name: fmt, clippy, test, build
-    runs-on: windows-latest
+    name: ${{ matrix.os }} — fmt, clippy, test, build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-
+      - name: Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
       - uses: Swatinem/rust-cache@v2
-
       - name: Format
         run: cargo fmt --all --check
-
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-
       - name: Test
         run: cargo test --locked
-
       - name: Release script tests
         run: python scripts/test_bump_version.py
-
       - name: Build release
         run: cargo build --release --locked
-
       - uses: actions/upload-artifact@v7
         with:
-          name: remoteplayforever-${{ github.sha }}
-          path: target/release/remoteplayforever.exe
+          name: remoteplayforever-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            target/release/remoteplayforever
+            target/release/remoteplayforever.exe
+          retention-days: 14
+
+  plugin:
+    name: Portable Steam plugin
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua steam-plugin/test_backend.lua
+      - run: npm --prefix steam-plugin ci
+      - run: npm --prefix steam-plugin run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remoteplayforever-plugin-${{ github.sha }}
+          path: steam-plugin/rpf-overlay.star
           retention-days: 14
 
   deny:

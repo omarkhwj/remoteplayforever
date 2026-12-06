@@ -6,11 +6,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::i18n::tr;
 use crate::session::{GuestInputs, HostCommand, HostEvent, Session};
 
-/// AppID a Remote Play Together session is labelled with when the game is not a Steam app.
-/// Every account has it (Spacewar, Valve's public test app); nothing is installed. The game runs
-/// with the Steam overlay registered under this id (see `overlay.rs`), which is what routes
-/// Steam Input and guest controllers into it. Video is the desktop stream.
-pub const NON_STEAM_SESSION_APPID: u32 = 480;
+/// Identity used to load Steam's overlay into an external game; video uses desktop streaming.
+const NON_STEAM_OVERLAY_APPID: u32 = 480;
+
+/// The macOS desktop group can issue invites independently of the game's overlay identity.
+#[cfg(target_os = "macos")]
+pub const NON_STEAM_SESSION_APPID: u32 = 0;
+#[cfg(not(target_os = "macos"))]
+pub const NON_STEAM_SESSION_APPID: u32 = NON_STEAM_OVERLAY_APPID;
 
 const STEAM_LAUNCH_TIMEOUT: Duration = Duration::from_secs(180);
 /// Time for the game to create its window before the session is opened on top of it.
@@ -20,10 +23,7 @@ const LAUNCHER_HANDOFF: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(300);
 
 pub fn get_log_path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("RemotePlayForever");
+    let dir = crate::platform::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     dir.join("launch.log")
 }
@@ -85,6 +85,17 @@ impl LaunchPlan {
         }
     }
 
+    /// Steam's overlay identifies the running game separately from the group used for invitations.
+    pub fn overlay_appid(&self, shortcut_appid: Option<u32>) -> u32 {
+        match self {
+            Self::SteamApp { appid } => *appid,
+            Self::External if cfg!(target_os = "macos") => {
+                shortcut_appid.unwrap_or(NON_STEAM_OVERLAY_APPID)
+            }
+            Self::External => NON_STEAM_OVERLAY_APPID,
+        }
+    }
+
     pub fn desktop_stream(&self) -> bool {
         matches!(self, LaunchPlan::External)
     }
@@ -110,6 +121,8 @@ pub struct ActiveLaunch {
     commands: Sender<HostCommand>,
     pub plan: LaunchPlan,
     pub game_name: String,
+    #[cfg(target_os = "macos")]
+    pub capture_consent_hint: Option<String>,
 }
 
 impl ActiveLaunch {
@@ -172,6 +185,8 @@ pub fn start_planned_launch(
         );
     }
 
+    #[cfg(target_os = "macos")]
+    let capture_consent_hint = crate::platform::capture_consent_hint(target);
     let plan = game.plan;
     let args = &game.args;
     let game_name = target
@@ -199,6 +214,8 @@ pub fn start_planned_launch(
         commands,
         plan,
         game_name,
+        #[cfg(target_os = "macos")]
+        capture_consent_hint,
     })
 }
 
@@ -234,6 +251,13 @@ impl Game {
                 detached,
             } => match child.try_wait() {
                 Ok(None) => true,
+                Ok(Some(exit)) if !exit.success() => {
+                    let _ = events.send(HostEvent::Error(format!(
+                        "The game or overlay launcher exited with {exit}. See {}",
+                        get_log_path().display()
+                    )));
+                    false
+                }
                 Ok(Some(exit)) if started.elapsed() < LAUNCHER_HANDOFF => {
                     log(&format!(
                         "Start process exited after {:?} ({exit}); treating it as a launcher",
@@ -265,12 +289,16 @@ fn wait_unless_stopped(duration: Duration, commands: &Receiver<HostCommand>) -> 
 
 /// Command that starts `target` from its own folder (batch files go through cmd.exe).
 pub fn command_for(target: &Path) -> std::process::Command {
+    #[cfg(unix)]
+    let resolved = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+    #[cfg(unix)]
+    let target = resolved.as_path();
     let ext = target
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mut command = if ext == "bat" || ext == "cmd" {
+    let mut command = if cfg!(windows) && (ext == "bat" || ext == "cmd") {
         let mut cmd = std::process::Command::new("cmd.exe");
         cmd.arg("/c").arg(target);
         cmd
@@ -281,12 +309,22 @@ pub fn command_for(target: &Path) -> std::process::Command {
     command
 }
 
+fn external_overlay_game_id(shortcut_appid: Option<u32>) -> u64 {
+    let appid = u64::from(LaunchPlan::External.overlay_appid(shortcut_appid));
+    if cfg!(target_os = "macos") && shortcut_appid.is_some() {
+        // Steam Input indexes shortcuts by their 64-bit CGameID with type byte 2.
+        return (appid << 32) | 0x0200_0000;
+    }
+    appid
+}
+
 /// Start a non-Steam game through the overlay launcher (see `overlay.rs`), which stays alive
 /// exactly as long as the game does.
 fn spawn_external(
     target: &Path,
     args: &[String],
     start_dir: Option<&Path>,
+    shortcut_appid: Option<u32>,
 ) -> Result<std::process::Child> {
     let exe = std::env::current_exe().context("current_exe")?;
     let mut command = std::process::Command::new(exe);
@@ -295,7 +333,7 @@ fn spawn_external(
     }
     command
         .arg("--overlay-launch")
-        .arg(NON_STEAM_SESSION_APPID.to_string())
+        .arg(external_overlay_game_id(shortcut_appid).to_string())
         .arg(target)
         .args(args);
     #[cfg(windows)]
@@ -365,7 +403,8 @@ fn run_launch(
                 tr("Starting", "Uruchamianie"),
                 target.display()
             ));
-            let child = spawn_external(target, args, game.start_dir.as_deref())?;
+            let child =
+                spawn_external(target, args, game.start_dir.as_deref(), game.shortcut_appid)?;
             log(&format!("Child process spawned, PID: {}", child.id()));
             Game::Child {
                 child,
@@ -383,6 +422,10 @@ fn run_launch(
         .into(),
     );
     if !wait_unless_stopped(GAME_WARMUP, commands) {
+        return Ok(());
+    }
+
+    if !game.alive(events) {
         return Ok(());
     }
 
@@ -443,6 +486,24 @@ mod tests {
         path
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn failed_child_is_not_treated_as_a_detached_launcher() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exit 7"])
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        let mut game = Game::Child {
+            child,
+            started: Instant::now(),
+            detached: false,
+        };
+        let (tx, rx) = mpsc::channel();
+        assert!(!game.alive(&tx));
+        assert!(matches!(rx.try_recv(), Ok(HostEvent::Error(_))));
+    }
+
     #[test]
     fn small_log_is_left_alone() {
         let path = temp_file("small", 10);
@@ -486,6 +547,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn batch_files_run_through_cmd_from_their_own_folder() {
         let bat = command_for(Path::new(r"C:\Gry\Gra\start.bat"));
         assert_eq!(bat.get_program(), "cmd.exe");
@@ -496,12 +558,38 @@ mod tests {
         assert_eq!(exe.get_args().count(), 0);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_shortcuts_keep_the_full_steam_input_game_id() {
+        assert_eq!(
+            external_overlay_game_id(Some(0x9fbe_d957)),
+            0x9fbe_d957_0200_0000
+        );
+        assert_eq!(external_overlay_game_id(None), 480);
+    }
+
     #[test]
     fn plan_for_non_steam_path_streams_desktop_under_fallback_appid() {
         let plan = LaunchPlan::for_target(Path::new(r"C:\Windows\System32\notepad.exe"));
         assert_eq!(plan, LaunchPlan::External);
         assert_eq!(plan.session_appid(), NON_STEAM_SESSION_APPID);
         assert!(plan.desktop_stream());
+    }
+
+    #[test]
+    fn overlay_uses_the_game_identity_even_for_a_desktop_group() {
+        let shortcut = Some(0x9fbe_d957);
+        assert_eq!(LaunchPlan::External.overlay_appid(None), 480);
+        assert_eq!(
+            LaunchPlan::SteamApp { appid: 1118310 }.overlay_appid(shortcut),
+            1118310
+        );
+        let expected = if cfg!(target_os = "macos") {
+            0x9fbe_d957
+        } else {
+            480
+        };
+        assert_eq!(LaunchPlan::External.overlay_appid(shortcut), expected);
     }
 
     #[test]

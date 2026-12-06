@@ -87,9 +87,7 @@ struct ActiveSession {
 
 /// First dropped file that is a Windows executable.
 fn dropped_executable(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    paths
-        .into_iter()
-        .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+    paths.into_iter().find(|p| crate::platform::is_game_path(p))
 }
 
 /// Window icon (64x64 RGBA, drawn into assets/icon-64.rgba).
@@ -274,7 +272,7 @@ impl RemotePlayApp {
                 config
                     .recent_games
                     .iter()
-                    .find(|g| g.path.is_file())
+                    .find(|g| g.path.exists())
                     .map(|g| g.path.display().to_string())
             })
             .unwrap_or_default();
@@ -471,9 +469,7 @@ impl RemotePlayApp {
                     .small_button(tr("Start Steam", "Uruchom Steam"))
                     .clicked()
                 {
-                    let _ = std::process::Command::new("explorer")
-                        .arg("steam://open/main")
-                        .spawn();
+                    let _ = crate::platform::open_path("steam://open/main");
                 }
             });
         }
@@ -550,6 +546,11 @@ impl RemotePlayApp {
             }
             if session.view.finished {
                 return;
+            }
+
+            #[cfg(target_os = "macos")]
+            if let Some(hint) = &session.launch.capture_consent_hint {
+                ui.label(hint);
             }
 
             if let Some(link) = session.view.link.clone() {
@@ -750,7 +751,7 @@ impl RemotePlayApp {
         }
     }
 
-    /// Dropping a game's .exe on the window selects it; the overlay tells the user it will work.
+    /// Dropping a game executable on the window selects it; the overlay tells the user it will work.
     fn handle_drops(&mut self, ctx: &egui::Context) {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
@@ -763,7 +764,10 @@ impl RemotePlayApp {
             painter.text(
                 screen.center(),
                 egui::Align2::CENTER_CENTER,
-                tr("Drop the game's .exe here", "Upuść tu plik .exe gry"),
+                tr(
+                    "Drop the game executable here",
+                    "Upuść tu plik wykonywalny gry",
+                ),
                 egui::FontId::proportional(24.0),
                 Color32::WHITE,
             );
@@ -788,8 +792,8 @@ impl RemotePlayApp {
             None => {
                 self.status_message = Some((
                     tr(
-                        "Only .exe files can be launched. Drop the game's executable.",
-                        "Można uruchomić tylko pliki .exe. Upuść plik wykonywalny gry.",
+                        "Drop a native game executable or a macOS .app.",
+                        "Można uruchomić tylko pliki wykonywalne. Upuść plik wykonywalny gry.",
                     )
                     .into(),
                     true,
@@ -808,30 +812,24 @@ impl RemotePlayApp {
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.selected_game_path)
                         .hint_text(tr(
-                            "Path to the game's .exe (or drop the file here)",
+                            "Path to the game executable (or drop the file here)",
                             "Ścieżka do pliku .exe gry (albo upuść plik tutaj)",
                         ))
                         .desired_width((ui.available_width() - 130.0).max(120.0)),
                 );
                 enter_pressed = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.button(tr("📂 Browse...", "📂 Przeglądaj...")).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter(
-                            tr("Executables (*.exe)", "Pliki wykonywalne (*.exe)"),
-                            &["exe"],
-                        )
-                        .set_title(tr(
-                            "Pick the game executable (.exe)",
-                            "Wybierz plik wykonywalny gry (.exe)",
-                        ))
-                        .pick_file()
+                    && let Some(path) = crate::platform::pick_game()
                 {
                     self.selected_game_path = path.display().to_string();
                 }
             });
 
             let path = crate::runner::clean_target_path(Path::new(&self.selected_game_path));
-            let has_selected = !self.selected_game_path.trim().is_empty() && path.is_file();
+            let has_selected = !self.selected_game_path.trim().is_empty()
+                && (crate::platform::is_game_path(&path)
+                    || (path.is_dir()
+                        && matches!(LaunchPlan::for_target(&path), LaunchPlan::SteamApp { .. })));
 
             if has_selected {
                 match LaunchPlan::for_target(&path) {
@@ -863,8 +861,8 @@ impl RemotePlayApp {
                     ui,
                     Color32::GRAY,
                     tr(
-                        "Pick a game's .exe with Browse, drop it on this window, or choose one on the Steam games tab.",
-                        "Wybierz plik .exe gry przyciskiem Przeglądaj, upuść go na okno albo wybierz grę na karcie Gry ze Steam.",
+                        "Pick a game executable with Browse, drop it on this window, or choose one on the Steam games tab.",
+                        "Wybierz plik wykonywalny gry przyciskiem Przeglądaj, upuść go na okno albo wybierz grę na karcie Gry ze Steam.",
                     ),
                 );
             }
@@ -990,7 +988,7 @@ impl RemotePlayApp {
             .config
             .recent_games
             .iter()
-            .filter(|g| g.path.is_file())
+            .filter(|g| g.path.exists())
             .cloned()
             .collect();
         if recent_games.is_empty() {
@@ -1087,7 +1085,10 @@ impl RemotePlayApp {
         let apps: Vec<_> = self
             .installed_apps
             .iter()
-            .filter(|a| a.executable.is_some() && a.appid != crate::runner::NON_STEAM_SESSION_APPID)
+            .filter(|a| {
+                (a.executable.is_some() || (cfg!(unix) && a.install_dir.is_dir()))
+                    && a.appid != crate::runner::NON_STEAM_SESSION_APPID
+            })
             .filter(|a| query.is_empty() || a.name.to_lowercase().contains(&query))
             .cloned()
             .collect();
@@ -1125,14 +1126,12 @@ impl RemotePlayApp {
                         ui.label(RichText::new(format!("AppID {}", app.appid)).weak().small());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let Some(ref exe) = app.executable else {
-                            return;
-                        };
+                        let target = app.executable.as_ref().unwrap_or(&app.install_dir);
                         if ui
                             .add_enabled(!session_active, egui::Button::new(tr("▶ Play", "▶ Graj")))
                             .clicked()
                         {
-                            let path_str = exe.display().to_string();
+                            let path_str = target.display().to_string();
                             self.selected_game_path = path_str.clone();
                             self.launch_selected(&path_str, "");
                         }
@@ -1306,7 +1305,7 @@ impl RemotePlayApp {
                     .clicked()
                     && let Some(dir) = crate::runner::get_log_path().parent()
                 {
-                    let _ = std::process::Command::new("explorer").arg(dir).spawn();
+                    let _ = crate::platform::open_path(dir);
                 }
             });
             note(
@@ -1345,6 +1344,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn dropped_exe_is_found_case_insensitively() {
         assert_eq!(
             dropped_executable(paths(&["notes.txt", r"C:\Games\Game.EXE", "b.exe"])),

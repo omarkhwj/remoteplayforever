@@ -2,6 +2,8 @@ local json = require("json")
 local millennium = require("millennium")
 local utils = require("utils")
 
+local host_os = package.config:sub(1, 1) == "\\" and "Windows" or (utils.exec("uname -s") or ""):gsub("%s+$", "")
+
 local actions = {
     stop = true,
     ["motion-on"] = true, ["motion-off"] = true,
@@ -15,18 +17,51 @@ local function read_json(path)
     return nil
 end
 
+-- Keep these paths in sync with src/platform.rs and installer/install_unix.py.
+local function paths()
+    if host_os == "Windows" then
+        local base, config = utils.getenv("LOCALAPPDATA"), utils.getenv("APPDATA")
+        if not base or not config or not base:match("^[A-Za-z]:[\\/][%w _%.\\/%-]+$") then return nil end
+        return base .. "\\RemotePlayForever", config .. "\\RemotePlayForever", "\\", ".exe"
+    end
+    local home = utils.getenv("HOME")
+    if not home or home:sub(1, 1) ~= "/" then return nil end
+    if host_os == "Darwin" then
+        local base = home .. "/Library/Application Support/RemotePlayForever"
+        return base, base, "/", ""
+    end
+    local function xdg(key, fallback)
+        local value = utils.getenv(key)
+        if value and value:sub(1, 1) == "/" then return value end
+        return home .. fallback
+    end
+    return xdg("XDG_DATA_HOME", "/.local/share") .. "/RemotePlayForever",
+        xdg("XDG_CONFIG_HOME", "/.config") .. "/RemotePlayForever", "/", ""
+end
+
+local function helper_command()
+    local base, _, sep, suffix = paths()
+    if not base then return nil end
+    local exe = base .. sep .. "overlay" .. sep .. "remoteplayforever" .. suffix
+    local helper = io.open(exe, "rb")
+    if not helper then return nil end
+    helper:close()
+    if sep == "\\" then return '"' .. exe .. '"' end
+    -- utils.exec uses a shell. Quote the entire path, including apostrophes and shell metacharacters.
+    return "'" .. exe:gsub("'", "'\\''") .. "'"
+end
+
 ---@ffi
 ---@return table
 function overlay_state()
-    local base = utils.getenv("LOCALAPPDATA")
-    local roaming = utils.getenv("APPDATA")
-    if not base or not roaming then return {} end
-    local path = base .. "\\RemotePlayForever\\steam-overlay-0\\state.json"
+    local base, config, sep = paths()
+    if not base then return {} end
+    local path = base .. sep .. "steam-overlay-0" .. sep .. "state.json"
     local state = read_json(path) or {}
     if state.active and (not state.heartbeat or utils.time() - state.heartbeat > 12) then
         state = { error = "The Remote Play host stopped responding. Start Remote Play Together again." }
     end
-    local config = read_json(roaming .. "\\RemotePlayForever\\config.json") or {}
+    local config = read_json(config .. sep .. "config.json") or {}
     state.bitrate = config.stream_bitrate_mbps or 0
     state.heartbeat = nil
     return state
@@ -39,17 +74,9 @@ function overlay_action(action)
     if type(action) ~= "string" then return { error = "Invalid Remote Play action." } end
     local bitrate = action:match("^bitrate%-(%d%d?%d?)$")
     if not actions[action] and (not bitrate or tonumber(bitrate) > 250) then return { error = "Invalid Remote Play action." } end
-    local base = utils.getenv("LOCALAPPDATA")
-    -- The only executable is the fixed, local RPF build. Reject shell syntax in its root.
-    if not base or not base:match("^[A-Za-z]:[\\/][%w _%.\\/%-]+$") then
-        return { error = "RPF could not resolve the local helper folder." }
-    end
-    local pid = 0
-    local exe = base .. "\\RemotePlayForever\\overlay\\remoteplayforever.exe"
-    local helper = io.open(exe, "rb")
-    if not helper then return { error = "The RPF overlay helper is missing." } end
-    helper:close()
-    local response, status = utils.exec('"' .. exe .. '" --steam-overlay-action ' .. pid .. ' ' .. action)
+    local command = helper_command()
+    if not command then return { error = "The RPF overlay helper is missing." } end
+    local response, status = utils.exec(command .. ' --steam-overlay-action 0 ' .. action)
     if status == 0 then return { ok = true } end
     local decoded, details = pcall(json.decode, response or "")
     if decoded and type(details) == "table" and type(details.error) == "string" then return details end
@@ -66,15 +93,9 @@ function library_launch(appid, attempt)
         or tonumber(appid) == 0 or tonumber(appid) > 4294967295 then
         return { error = "Invalid Steam library ID." }
     end
-    local base = utils.getenv("LOCALAPPDATA")
-    if not base or not base:match("^[A-Za-z]:[\\/][%w _%.\\/%-]+$") then
-        return { error = "Could not locate the installed RPF helper." }
-    end
-    local exe = base .. "\\RemotePlayForever\\overlay\\remoteplayforever.exe"
-    local helper = io.open(exe, "rb")
-    if not helper then return { error = "Install the RPF helper to launch this game." } end
-    helper:close()
-    local response, status = utils.exec('"' .. exe .. '" --library-dispatch ' .. appid .. ' --library-attempt ' .. attempt)
+    local command = helper_command()
+    if not command then return { error = "Install the RPF helper to launch this game." } end
+    local response, status = utils.exec(command .. ' --library-dispatch ' .. appid .. ' --library-attempt ' .. attempt)
     if status == 0 then return { ok = true } end
     local ok, details = pcall(json.decode, response or "")
     if ok and type(details) == "table" and type(details.error) == "string" then return details end

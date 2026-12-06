@@ -1,8 +1,11 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use winreg::RegKey;
+#[cfg(windows)]
 use winreg::enums::*;
 
+#[cfg(windows)]
 use crate::i18n::tr;
 
 pub(crate) unsafe fn vfn(obj: *mut std::ffi::c_void, index: usize) -> *const std::ffi::c_void {
@@ -34,6 +37,7 @@ impl SteamInstallation {
         })
     }
 
+    #[cfg(windows)]
     fn find_steam_path() -> Result<PathBuf> {
         // Try reading HKCU\Software\Valve\Steam\SteamPath
         if let Ok(hkcu) = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam")
@@ -77,9 +81,36 @@ impl SteamInstallation {
         )
     }
 
+    #[cfg(unix)]
+    fn find_steam_path() -> Result<PathBuf> {
+        if let Some(path) = std::env::var_os("RPF_STEAM_PATH") {
+            let path = PathBuf::from(path);
+            anyhow::ensure!(
+                path.is_absolute() && path.is_dir(),
+                "RPF_STEAM_PATH must be an existing absolute Steam directory"
+            );
+            return Ok(path);
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+        #[cfg(target_os = "macos")]
+        let candidates = vec![home.join("Library/Application Support/Steam")];
+        #[cfg(target_os = "linux")]
+        let candidates = vec![
+            home.join(".steam/steam"),
+            home.join(".steam/root"),
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("Steam"),
+        ];
+        candidates.into_iter().find(|p| p.is_dir())
+            .context("Steam installation not found. Install the native desktop Steam client or set RPF_STEAM_PATH.")
+    }
+
     fn find_libraries(steam_path: &Path) -> Vec<PathBuf> {
         let mut libs: Vec<PathBuf> = Vec::new();
-        let norm_steam = PathBuf::from(steam_path.to_string_lossy().replace('/', "\\"));
+        let norm_steam = steam_path.to_owned();
         libs.push(norm_steam);
 
         let vdf_path = steam_path.join("steamapps").join("libraryfolders.vdf");
@@ -89,13 +120,9 @@ impl SteamInstallation {
                 if trimmed.starts_with("\"path\"") {
                     let parts: Vec<&str> = trimmed.split('"').collect();
                     if parts.len() >= 4 {
-                        let norm = PathBuf::from(parts[3].replace(r"\\", r"\").replace('/', "\\"));
-                        let norm_lower = norm.to_string_lossy().to_lowercase();
-                        if norm.exists()
-                            && !libs
-                                .iter()
-                                .any(|p| p.to_string_lossy().to_lowercase() == norm_lower)
-                        {
+                        let norm = PathBuf::from(parts[3].replace(r"\\", r"\"));
+
+                        if norm.exists() && !libs.iter().any(|p| same_path(p, &norm)) {
                             libs.push(norm);
                         }
                     }
@@ -275,11 +302,7 @@ pub fn find_game_executable(install_dir: &Path, folder_name: &str) -> Option<Pat
 }
 
 fn is_potential_game_exe(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if !ext.eq_ignore_ascii_case("exe") {
+    if !crate::platform::is_game_path(path) {
         return false;
     }
 
@@ -320,6 +343,7 @@ fn is_potential_game_exe(path: &Path) -> bool {
     true
 }
 
+#[cfg(windows)]
 fn steam_registry_dword(subkey: &str, value: &str) -> u32 {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(subkey)
@@ -328,13 +352,43 @@ fn steam_registry_dword(subkey: &str, value: &str) -> u32 {
 }
 
 /// AppID of the game the Steam client currently tracks as running (0 if none).
+#[cfg(windows)]
 pub fn running_appid() -> u32 {
     steam_registry_dword(r"Software\Valve\Steam", "RunningAppID")
 }
 
 /// Account id of the user signed in to the running Steam client (0 if Steam is not running / signed out).
+#[cfg(windows)]
 pub fn active_user() -> u32 {
     steam_registry_dword(r"Software\Valve\Steam\ActiveProcess", "ActiveUser")
+}
+
+#[cfg(unix)]
+pub fn active_user() -> u32 {
+    crate::steam_client::status().0
+}
+
+#[cfg(unix)]
+pub fn running_appid() -> u32 {
+    crate::steam_client::status().1
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if let (Ok(a), Ok(b)) = (a.canonicalize(), b.canonicalize()) {
+        #[cfg(windows)]
+        return a
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy());
+        #[cfg(unix)]
+        return a == b;
+    }
+    #[cfg(windows)]
+    return a
+        .to_string_lossy()
+        .replace('/', "\\")
+        .eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\"));
+    #[cfg(unix)]
+    return a == b;
 }
 
 /// Snapshot Steam's saved host override before temporarily changing it through IPC.
@@ -402,6 +456,7 @@ fn parse_bitrate_override(content: &str) -> Result<i32> {
 
 /// Launch a Steam application under its own AppID via steam.exe or the URL protocol
 pub fn launch_steam_app(appid: u32, args: &[String]) -> Result<()> {
+    #[cfg(windows)]
     let url = format!("steam://rungameid/{appid}");
 
     #[cfg(windows)]
@@ -439,21 +494,19 @@ pub fn launch_steam_app(appid: u32, args: &[String]) -> Result<()> {
             })?;
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let _ = args;
-        std::process::Command::new("xdg-open")
-            .arg(&url)
+        #[cfg(target_os = "macos")]
+        let program = crate::steam_client::library_path(&SteamInstallation::detect()?.steam_path)?
+            .with_file_name("steam_osx");
+        #[cfg(target_os = "linux")]
+        let program = PathBuf::from("steam");
+        std::process::Command::new(program)
+            .arg("-applaunch")
+            .arg(appid.to_string())
+            .args(args)
             .spawn()
-            .with_context(|| {
-                format!(
-                    "{} {appid}",
-                    tr(
-                        "Could not open the Steam URL for AppID",
-                        "Nie udało się uruchomić protokołu Steam dla AppID"
-                    )
-                )
-            })?;
+            .context("Could not launch the game through Steam")?;
     }
 
     Ok(())
@@ -461,7 +514,11 @@ pub fn launch_steam_app(appid: u32, args: &[String]) -> Result<()> {
 
 /// Detect if a target executable belongs to an installed Steam game and return its genuine AppID.
 pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
-    let target_dir = target_path.parent().unwrap_or_else(|| Path::new("."));
+    let target_dir = if target_path.is_dir() {
+        target_path
+    } else {
+        target_path.parent().unwrap_or_else(|| Path::new("."))
+    };
 
     // 1. Walk up directory tree to find steamapps/appmanifest_*.acf
     let mut current = target_dir;
@@ -471,26 +528,27 @@ pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
             && let Some(steamapps) = parent.parent()
             && let Some(sa_name) = steamapps.file_name().and_then(|s| s.to_str())
             && sa_name.eq_ignore_ascii_case("steamapps")
+            && let Ok(entries) = std::fs::read_dir(steamapps)
         {
-            let folder_name = current.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if let Ok(entries) = std::fs::read_dir(steamapps) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if let Some(fname) = path.file_name().and_then(|s| s.to_str())
-                        && fname.starts_with("appmanifest_")
-                        && fname.ends_with(".acf")
-                        && let Ok(content) = std::fs::read_to_string(&path)
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Some(fname) = path.file_name().and_then(|s| s.to_str())
+                    && fname.starts_with("appmanifest_")
+                    && fname.ends_with(".acf")
+                    && let Ok(content) = std::fs::read_to_string(&path)
+                {
+                    let folder = content
+                        .lines()
+                        .map(extract_quoted_tokens)
+                        .find(|tokens| tokens.len() == 2 && tokens[0] == "installdir");
+                    if let Some(tokens) = folder
+                        && same_path(&parent.join(&tokens[1]), current)
+                        && let Some(id_str) = fname
+                            .strip_prefix("appmanifest_")
+                            .and_then(|s| s.strip_suffix(".acf"))
+                        && let Ok(id) = id_str.parse::<u32>()
                     {
-                        let low_content = content.to_lowercase();
-                        let target_needle = format!("\"{}\"", folder_name.to_lowercase());
-                        if low_content.contains(&target_needle)
-                            && let Some(id_str) = fname
-                                .strip_prefix("appmanifest_")
-                                .and_then(|s| s.strip_suffix(".acf"))
-                            && let Ok(id) = id_str.parse::<u32>()
-                        {
-                            return Some(id);
-                        }
+                        return Some(id);
                     }
                 }
             }
@@ -501,17 +559,11 @@ pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
     // 2. Fallback: match against all detected Steam libraries
     if let Ok(steam_inst) = SteamInstallation::detect() {
         let apps = steam_inst.get_installed_apps();
-        let target_norm = target_path
-            .to_string_lossy()
-            .to_lowercase()
-            .replace('/', "\\");
+        let target = target_path.canonicalize().ok()?;
         for app in apps {
-            let install_norm = app
-                .install_dir
-                .to_string_lossy()
-                .to_lowercase()
-                .replace('/', "\\");
-            if target_norm.starts_with(&install_norm) {
+            if let Ok(install) = app.install_dir.canonicalize()
+                && target.starts_with(install)
+            {
                 return Some(app.appid);
             }
         }
@@ -523,6 +575,47 @@ pub fn detect_target_steam_appid(target_path: &Path) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_paths_keep_native_separators_and_case() {
+        let root = std::env::temp_dir().join(format!("rpf-libraries-{}", std::process::id()));
+        let primary = root.join("Primary");
+        let extra = root.join("Extra Library");
+        std::fs::create_dir_all(primary.join("steamapps")).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        let escaped = extra.to_string_lossy().replace('\\', "\\\\");
+        std::fs::write(
+            primary.join("steamapps/libraryfolders.vdf"),
+            format!("\"path\" \"{escaped}\"\n\"path\" \"{escaped}\"\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            SteamInstallation::find_libraries(&primary),
+            [primary, extra]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn detection_matches_install_directory_not_game_title() {
+        let root = std::env::temp_dir().join(format!("rpf-manifest-{}", std::process::id()));
+        let install = root.join("steamapps/common/ActualGame");
+        std::fs::create_dir_all(&install).unwrap();
+        let target = install.join("game");
+        std::fs::write(&target, b"game").unwrap();
+        let manifest = root.join("steamapps/appmanifest_123.acf");
+        std::fs::write(
+            &manifest,
+            "\"name\" \"ActualGame\"\n\"installdir\" \"OtherFolder\"\n",
+        )
+        .unwrap();
+        assert_eq!(detect_target_steam_appid(&target), None);
+        std::fs::write(&manifest, "\"installdir\" \"ActualGame\"\n").unwrap();
+        assert_eq!(detect_target_steam_appid(&target), Some(123));
+        // Proton titles need not have a native executable: launch the installed app through Steam.
+        assert_eq!(detect_target_steam_appid(&install), Some(123));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn bitrate_snapshot_uses_only_the_host_setting() {

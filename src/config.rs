@@ -71,8 +71,7 @@ impl Config {
     }
 
     pub fn config_path() -> PathBuf {
-        let base = dirs_fallback().unwrap_or_else(|| PathBuf::from("."));
-        let dir = base.join("RemotePlayForever");
+        let dir = crate::platform::config_dir();
         let _ = std::fs::create_dir_all(&dir);
         dir.join("config.json")
     }
@@ -163,16 +162,6 @@ impl Config {
             controller: self.resolve_controller_allowed(target_path),
         }
     }
-}
-
-fn dirs_fallback() -> Option<PathBuf> {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return Some(PathBuf::from(appdata));
-    }
-    if let Ok(userprofile) = std::env::var("USERPROFILE") {
-        return Some(PathBuf::from(userprofile).join(".config"));
-    }
-    None
 }
 
 fn chrono_now() -> String {
