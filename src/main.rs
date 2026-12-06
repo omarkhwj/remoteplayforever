@@ -33,6 +33,11 @@ struct Cli {
     #[arg(long)]
     diagnose_steam: bool,
 
+    /// Run a game from a Steam game's Launch Options and let Steam manage its guests
+    #[cfg(target_os = "macos")]
+    #[arg(long, value_name = "GAME", conflicts_with = "run")]
+    steam_launch_target: Option<PathBuf>,
+
     #[arg(long, hide = true, num_args = 2)]
     steam_overlay_action: Vec<String>,
 
@@ -136,6 +141,10 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Err(e) => {
+            #[cfg(target_os = "macos")]
+            if std::env::args_os().nth(1).as_deref() == Some("--steam-launch-target".as_ref()) {
+                return Err(e.into());
+            }
             runner::log(&format!("Cli parse fallback: {}", e));
             Cli::default()
         }
@@ -143,6 +152,17 @@ fn main() -> Result<()> {
 
     if cli.diagnose_steam {
         return rpt::diagnose();
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(target) = &cli.steam_launch_target {
+        use anyhow::Context;
+        use std::os::unix::process::CommandExt;
+
+        // Steam appends its original %command% after "--". Only --args belongs to the target.
+        let executable = platform::executable_path(target)?;
+        let err = runner::command_for(&executable).args(&cli.args).exec();
+        return Err(err).with_context(|| format!("Could not launch {}", executable.display()));
     }
 
     if let Some(id) = cli.library_dispatch {

@@ -12,7 +12,7 @@ This Windows x64 fork is built on **[RemotePlayForever by Kacper Zastocki (KayZe
 
 ## macOS and Linux hosts
 
-Native macOS and Linux helper support is available from source on this branch, with a portable Millennium backend and CI builds for Windows, Linux, Intel Mac, and Apple Silicon. It is **experimental**: an Apple Silicon Mac has hosted a connected guest with desktop video and game audio confirmed; a Linux Steam Link guest also received game video. A diagnostic Mario Party build received guest buttons through HID and advanced to the player-count screen. The host saw the Steam overlay but no native guest controls during that test. Linux hosting still needs live validation. See the [Unix host build and installation guide](docs/unix-hosts.md), including the separate Millennium requirement and supported game types. The Windows MSI below remains Windows-only.
+The experimental macOS and Linux host port builds on both Mac architectures, Linux and Windows. On Apple Silicon, Steam Big Picture hosted Mario Party through RetroArch’s Library entry. A Linux Steam Link guest joined from the native overlay. Disabling its controller blocked all test inputs, and enabling it delivered every button to player one with the NXNative HID fix. This opt-in mode uses Steam’s own invitations and guest controls without Millennium. Linux hosting still needs a live guest test. The preview MSI is for Windows x64. [Mac setup and host validation](docs/unix-hosts.md#native-guest-controls-in-big-picture-on-macos)
 
 ## What RPF adds to Remote Play Together
 
