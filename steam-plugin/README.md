@@ -35,3 +35,7 @@ From the repository root, run `python installer/build_steam_overlay.py --help` f
 build inputs. Supply WiX 3.14.1, the official Millennium v3.7.0-beta.2 Windows x86_64 ZIP
 and its MIT license, the built helper, and the plugin package. The builder verifies the
 runtime archive digest and writes a self-contained MSI to `dist/`.
+
+## macOS and Linux
+
+The backend resolves native helper/configuration paths on Windows, macOS, and Linux. See [Unix hosts](../docs/unix-hosts.md) for build, installation, and validation status. The `.star` archive is portable; the pinned Starlight compiler must run on Linux or Windows.

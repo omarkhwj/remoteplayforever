@@ -6,7 +6,12 @@ use crate::i18n::tr;
 /// Create a desktop shortcut (.bat) that launches `game_path` with a Remote Play Together session.
 pub fn create_desktop_shortcut(game_name: &str, game_path: &Path) -> Result<PathBuf> {
     let current_exe = std::env::current_exe()?;
-    let desktop = desktop_dir().unwrap_or_else(|| PathBuf::from("."));
+    let desktop = crate::platform::desktop_dir();
+    anyhow::ensure!(
+        desktop.is_dir(),
+        "Desktop folder does not exist: {}",
+        desktop.display()
+    );
     let shortcut_file = desktop.join(shortcut_file_name(game_name));
 
     std::fs::write(&shortcut_file, shortcut_script(&current_exe, game_path)).with_context(
@@ -22,6 +27,11 @@ pub fn create_desktop_shortcut(game_name: &str, game_path: &Path) -> Result<Path
         },
     )?;
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&shortcut_file, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(shortcut_file)
 }
 
@@ -31,9 +41,17 @@ fn shortcut_file_name(game_name: &str) -> String {
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
         .collect();
-    format!("{} (Remote Play).bat", clean.trim())
+    let extension = if cfg!(windows) {
+        "bat"
+    } else if cfg!(target_os = "macos") {
+        "command"
+    } else {
+        "sh"
+    };
+    format!("{} (Remote Play).{extension}", clean.trim())
 }
 
+#[cfg(windows)]
 fn shortcut_script(app_exe: &Path, game_path: &Path) -> String {
     format!(
         "@echo off\r\nstart \"\" \"{}\" --run \"{}\"\r\n",
@@ -42,12 +60,16 @@ fn shortcut_script(app_exe: &Path, game_path: &Path) -> String {
     )
 }
 
-fn desktop_dir() -> Option<PathBuf> {
-    let desktop = PathBuf::from(std::env::var("USERPROFILE").ok()?).join("Desktop");
-    desktop.exists().then_some(desktop)
+#[cfg(unix)]
+fn shortcut_script(app_exe: &Path, game_path: &Path) -> String {
+    format!(
+        "#!/bin/sh\nexec {} --run {}\n",
+        crate::platform::shell_quote(&app_exe.to_string_lossy()),
+        crate::platform::shell_quote(&game_path.to_string_lossy())
+    )
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

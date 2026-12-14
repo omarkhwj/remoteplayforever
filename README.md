@@ -10,6 +10,10 @@ This Windows x64 fork is built on **[RemotePlayForever by Kacper Zastocki (KayZe
 
 [Manual install for Millennium users](#manual-install) · [Build from source](#build-from-source)
 
+## macOS and Linux hosts
+
+The experimental helper supports native macOS and Linux launches. Steam Big Picture can manage invitations and guest controls through a compatible Library entry. This worked with an Apple Silicon host and a Linux Steam Link guest. Linux hosting still needs a live guest test. The preview MSI is for Windows x64. [Mac and Linux setup and validation](docs/unix-hosts.md#native-guest-controls-in-big-picture)
+
 ## What RPF adds to Remote Play Together
 
 - **Guest controller motion.** RPF forwards motion data through Cemuhook UDP so a compatible emulator on the host can use a guest’s tilt and gyro input.

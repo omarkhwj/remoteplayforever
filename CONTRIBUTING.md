@@ -4,9 +4,11 @@ This fork maintains the Steam Library and overlay integration built on [KayZeddâ
 
 ## Report a compatibility issue
 
-Include the preview tag, Windows and Millennium versions, Steam client channel, and whether you launched a Steam game or a non-Steam shortcut. Describe how the guest joined, what you expected, and what happened. For controller or motion issues, include the controller model and Steam Input layout. Redact account names, avatars, and invite links from screenshots and logs.
+Include the preview tag or commit, host OS/CPU and Millennium versions, Steam client channel, and whether you launched a Steam game or a non-Steam shortcut. Describe how the guest joined, what you expected, and what happened. For controller or motion issues, include the controller model and Steam Input layout. Redact account names, avatars, and invite links from screenshots and logs.
 
 ## Test a change
+
+For native macOS/Linux builds and the guest-session acceptance check, see [Unix hosts](docs/unix-hosts.md). Run `lua steam-plugin/test_backend.lua` for backend path, quoting, and action validation. Build the portable plugin archive on Linux or Windows.
 
 Follow the [build instructions](README.md#build-from-source) for the Windows helper and Millennium plugin. Run the checks that cover your change and include their results in your pull request.
 

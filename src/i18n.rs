@@ -50,6 +50,14 @@ pub fn system_language() -> Language {
             return language_from_locale(&String::from_utf16_lossy(&buf[..len as usize - 1]));
         }
     }
+    #[cfg(unix)]
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(locale) = std::env::var(key)
+            && !locale.is_empty()
+        {
+            return language_from_locale(&locale);
+        }
+    }
     Language::English
 }
 

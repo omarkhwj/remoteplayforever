@@ -3,9 +3,9 @@ import { useEffect, useSyncExternalStore, useState, type ComponentType } from "r
 
 type Session = {
   active?: boolean;
-  library_appid?: number;
+  library_appid?: number | null;
   launch_attempt?: string;
-  overlay_appid?: number;
+  overlay_appid?: number | null;
   group_id?: number;
   status?: string;
   error?: string;
@@ -52,12 +52,12 @@ function watchSession() {
 function belongsTo(session: Session, id: unknown) {
   const value = String(id);
   return [session.library_appid, session.overlay_appid].some(appid =>
-    appid !== undefined && (String(appid) === value || String(appid | 0) === value ||
+    typeof appid === "number" && appid > 0 && (String(appid) === value || String(appid | 0) === value ||
       String((BigInt(appid) << 32n) | 0x02000000n) === value));
 }
 function isHosting(id: unknown) { return !!current.active && belongsTo(current, id); }
 
-function LibraryButton({ appid, ready, icon: Icon }: { appid: number; ready: boolean; icon: ComponentType }) {
+function LibraryButton({ appid, ready, icon: Icon }: { appid: number; ready: boolean; icon?: ComponentType }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{attempt: string; appid: number; message: string}>();
   const session = useSession();
@@ -90,7 +90,7 @@ function LibraryButton({ appid, ready, icon: Icon }: { appid: number; ready: boo
       style={{ color: "inherit", background: "rgba(103,193,245,.16)", border: 0,
         borderRadius: 3, padding: "6px 9px", cursor: "pointer" }}
       onClick={event => { event.stopPropagation(); void launch(); }}>
-      <span aria-hidden="true" style={{ display: "block", width: 22, height: 22 }}><Icon /></span>
+      <span aria-hidden="true" style={{ display: "block", width: 22, height: 22 }}>{Icon ? <Icon /> : "RPT"}</span>
     </button>
     {problem && <small role="alert">{problem}</small>}
     {selected && session.active && !session.group_id && <small role="status">{session.status}</small>}

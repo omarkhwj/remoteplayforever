@@ -76,16 +76,7 @@ impl UI {
             )
             .cyan()
         );
-        rfd::FileDialog::new()
-            .add_filter(
-                tr("Executables (*.exe)", "Pliki wykonywalne (*.exe)"),
-                &["exe"],
-            )
-            .set_title(tr(
-                "Pick the game executable (.exe)",
-                "Wybierz plik wykonywalny gry (.exe)",
-            ))
-            .pick_file()
+        crate::platform::pick_game()
     }
 
     pub fn prompt(text: &str) -> String {
@@ -110,10 +101,21 @@ impl UI {
         let _ = io::stdin().read_line(&mut buf);
     }
 
-    /// Put text on the Windows clipboard (links are ASCII, which is all clip.exe handles reliably).
+    /// Put an invite link on the native clipboard when its command-line tool is available.
     pub fn copy_to_clipboard(text: &str) {
         use std::process::{Command, Stdio};
-        if let Ok(mut child) = Command::new("clip").stdin(Stdio::piped()).spawn() {
+        let mut command = if cfg!(windows) {
+            Command::new("clip")
+        } else if cfg!(target_os = "macos") {
+            Command::new("pbcopy")
+        } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            Command::new("wl-copy")
+        } else {
+            let mut command = Command::new("xclip");
+            command.args(["-selection", "clipboard"]);
+            command
+        };
+        if let Ok(mut child) = command.stdin(Stdio::piped()).spawn() {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
@@ -150,6 +152,10 @@ impl UI {
                 )
                 .yellow()
             ),
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(hint) = &launch.capture_consent_hint {
+            println!("  {hint}");
         }
         let allowed: Vec<&str> = [
             (inputs.keyboard, tr("keyboard", "klawiatura")),
@@ -233,7 +239,7 @@ impl UI {
                 "  {} {}",
                 "[1]".bold().green(),
                 tr(
-                    "Pick a game file (.exe) and launch it",
+                    "Pick a native game executable and launch it",
                     "Wybierz plik gry (.exe) i uruchom"
                 )
             );
@@ -314,7 +320,7 @@ impl UI {
     fn ask_for_game() -> Option<PathBuf> {
         let path = Self::pick_file_dialog().or_else(|| {
             let manual = Self::prompt(tr(
-                "Path to the .exe (empty to cancel):",
+                "Path to the game executable (empty to cancel):",
                 "Ścieżka do pliku .exe (puste, aby anulować):",
             ));
             (!manual.is_empty()).then(|| PathBuf::from(manual))
@@ -346,7 +352,7 @@ impl UI {
         let apps: Vec<_> = steam
             .get_installed_apps()
             .into_iter()
-            .filter(|a| a.executable.is_some())
+            .filter(|a| a.executable.is_some() || (cfg!(unix) && a.install_dir.is_dir()))
             .collect();
         if apps.is_empty() {
             println!(
@@ -387,9 +393,11 @@ impl UI {
         else {
             return;
         };
-        if let Some(ref exe) = app.executable {
-            Self::launch_from_menu(config, exe, &[]);
-        }
+        Self::launch_from_menu(
+            config,
+            app.executable.as_ref().unwrap_or(&app.install_dir),
+            &[],
+        );
     }
 
     fn menu_recent_games(config: &mut Config) {
