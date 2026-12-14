@@ -1,14 +1,11 @@
 use anyhow::{Context, Result, ensure};
-use libloading::os::windows::Library;
+use libloading::Library;
 use std::{
     collections::HashMap,
     ffi::c_void,
     io::ErrorKind,
     net::{SocketAddr, UdpSocket},
     time::{Duration, Instant},
-};
-use windows_sys::Win32::System::LibraryLoader::{
-    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 
 const VERSION: u32 = 0x100000;
@@ -42,13 +39,9 @@ struct SteamInput {
 impl SteamInput {
     fn open() -> Result<Self> {
         let steam = crate::steam::SteamInstallation::detect()?;
-        let path = steam.steam_path.join("steamclient64.dll").canonicalize()?;
+        let path = crate::steam_client::library_path(&steam.steam_path)?;
         unsafe {
-            let library = Library::load_with_flags(
-                &path,
-                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )
-            .with_context(|| format!("Load {}", path.display()))?;
+            let library = crate::steam_client::load(&path)?;
             let create = library
                 .get::<unsafe extern "C" fn(*const i8, *mut i32) -> Input>(b"CreateInterface\0")?;
             let client = create(c"SteamClient023".as_ptr(), std::ptr::null_mut());
@@ -87,20 +80,30 @@ impl SteamInput {
             let handle = method!(input, 38, unsafe extern "C" fn(Input, i32) -> u64);
             let session = method!(input, 45, unsafe extern "C" fn(Input, u64) -> u32);
             // Win64 C++ returns this 40-byte struct in a caller-owned buffer after the this pointer.
+            #[cfg(windows)]
             let motion = method!(
                 input,
                 29,
                 unsafe extern "C" fn(Input, *mut Motion, u64) -> *mut Motion
             );
+            #[cfg(unix)]
+            let motion = method!(input, 29, unsafe extern "C" fn(Input, u64) -> Motion);
             std::array::from_fn(|slot| {
                 if !enabled {
                     return None;
                 }
                 let pad = handle(input, slot as i32);
                 (pad != 0 && session(input, pad) != 0).then(|| {
-                    let mut sample = std::mem::MaybeUninit::uninit();
-                    motion(input, sample.as_mut_ptr(), pad);
-                    sample.assume_init()
+                    #[cfg(windows)]
+                    {
+                        let mut sample = std::mem::MaybeUninit::uninit();
+                        motion(input, sample.as_mut_ptr(), pad);
+                        sample.assume_init()
+                    }
+                    #[cfg(unix)]
+                    {
+                        motion(input, pad)
+                    }
                 })
             })
         }
@@ -303,6 +306,7 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(appid: u32, address: &str, enabled: bool) -> Result<Self> {
+        #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         use std::process::{Command, Stdio};
         let shortcut_game_id = std::env::var("RPF_SHORTCUT_GAME_ID")
@@ -321,11 +325,12 @@ impl Worker {
                 .env("SteamAppId", appid.to_string())
                 .env("SteamGameId", appid.to_string());
         }
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(0x08000000)
             .spawn()?;
         let mut worker = Self {
             child,
@@ -420,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a connected Remote Play guest"]
+    #[ignore = "requires a guest with an active gyro alternating between motion and rest"]
     fn live_motion_socket() {
         let port = UdpSocket::bind("127.0.0.1:0")
             .unwrap()
@@ -440,16 +445,31 @@ mod tests {
         sub[8..12].copy_from_slice(&crc.to_le_bytes());
         client.send_to(&sub, &addr).unwrap();
         let mut got = 0;
-        for _ in 0..100 {
+        let mut first = [None::<[f32; 3]>; 4];
+        let mut changed = false;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(4) {
             bridge.tick(true).unwrap();
             let mut buf = [0; 128];
             if let Ok(100) = client.recv(&mut buf) {
                 assert_eq!(&buf[..4], b"DSUS");
+                let slot = usize::from(buf[20]);
+                let gyro = std::array::from_fn(|i| {
+                    let start = 88 + 4 * i;
+                    f32::from_le_bytes(buf[start..start + 4].try_into().unwrap())
+                });
+                assert!(gyro.iter().all(|value| value.is_finite()));
+                let baseline = *first[slot].get_or_insert(gyro);
+                changed |= gyro.iter().zip(baseline).any(|(a, b)| (*a - b).abs() > 1.);
                 got += 1;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         println!("Live guest packets received: {got}");
         assert!(got > 0, "no guest motion packets received");
+        assert!(
+            changed,
+            "packets arrived, but guest gyro values did not change by 1 degree/s"
+        );
     }
 }
