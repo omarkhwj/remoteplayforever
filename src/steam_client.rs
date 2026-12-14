@@ -1,6 +1,7 @@
 //! Loading Steam's native client library. The library stays loaded for the lifetime of its IPC objects.
 use anyhow::{Context, Result};
 use libloading::Library;
+use std::ffi::c_char;
 use std::path::{Path, PathBuf};
 
 pub fn library_path(steam: &Path) -> Result<PathBuf> {
@@ -60,9 +61,10 @@ impl Connection {
         let path = library_path(&steam.steam_path)?;
         let library = load(&path)?;
         unsafe {
-            let create = library.get::<unsafe extern "C" fn(*const i8, *mut i32) -> *mut c_void>(
-                b"CreateInterface\0",
-            )?;
+            let create = library
+                .get::<unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void>(
+                    b"CreateInterface\0",
+                )?;
             let client = create(version.as_ptr(), std::ptr::null_mut());
             anyhow::ensure!(!client.is_null(), "{version:?} unavailable");
             let mut connection = Self {
@@ -205,9 +207,9 @@ mod status {
         fn open() -> Result<Self> {
             let connection = Connection::open(c"SteamClient019")?;
             unsafe {
-                let get_user: unsafe extern "C" fn(Ptr, i32, i32, *const i8) -> Ptr =
+                let get_user: unsafe extern "C" fn(Ptr, i32, i32, *const c_char) -> Ptr =
                     std::mem::transmute(vfn(connection.client, 5));
-                let get_friends: unsafe extern "C" fn(Ptr, i32, i32, *const i8) -> Ptr =
+                let get_friends: unsafe extern "C" fn(Ptr, i32, i32, *const c_char) -> Ptr =
                     std::mem::transmute(vfn(connection.client, 8));
                 let user_api = get_user(
                     connection.client,

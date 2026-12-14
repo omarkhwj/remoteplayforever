@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 use libloading::Library;
 use std::{
     collections::HashMap,
-    ffi::c_void,
+    ffi::{c_char, c_void},
     io::ErrorKind,
     net::{SocketAddr, UdpSocket},
     time::{Duration, Instant},
@@ -42,8 +42,9 @@ impl SteamInput {
         let path = crate::steam_client::library_path(&steam.steam_path)?;
         unsafe {
             let library = crate::steam_client::load(&path)?;
-            let create = library
-                .get::<unsafe extern "C" fn(*const i8, *mut i32) -> Input>(b"CreateInterface\0")?;
+            let create = library.get::<unsafe extern "C" fn(*const c_char, *mut i32) -> Input>(
+                b"CreateInterface\0",
+            )?;
             let client = create(c"SteamClient023".as_ptr(), std::ptr::null_mut());
             ensure!(!client.is_null(), "SteamClient023 unavailable");
             let pipe = method!(client, 0, unsafe extern "C" fn(Input) -> i32)(client);
@@ -60,7 +61,7 @@ impl SteamInput {
             let get_interface = method!(
                 client,
                 12,
-                unsafe extern "C" fn(Input, i32, i32, *const i8) -> Input
+                unsafe extern "C" fn(Input, i32, i32, *const c_char) -> Input
             );
             let input = get_interface(client, api.user, pipe, c"SteamInput006".as_ptr());
             ensure!(!input.is_null(), "SteamInput006 unavailable");

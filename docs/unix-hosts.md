@@ -8,10 +8,12 @@ The native helper and the Millennium plugin can now be built for macOS and Linux
 - **Virtual controllers.** Select a standard Gamepad layout in Steam Input. With an action-only layout, the host received no gamepad buttons. On one Mac, GameController listed the virtual device but delivered no events. The [NXNative fallback](https://github.com/seedds/nxnative/commit/383cfa463) observes virtual HID input automatically. The earlier PR build passed a live button test. The revised upstream implementation passed local controller tests and awaits another live run.
 - **Mac guest motion.** The Linux guest measured rotation in both directions. The host received zero gyro and acceleration values across 600 samples. Buttons worked on the same connection.
 - **Intel Macs.** The x86_64 helper resolved the Steam interfaces under Rosetta on Apple Silicon. Physical Intel hardware is untested.
-- **Linux.** The native helper targets desktop Steam. The Linux guest test above exercises a Mac host. A signed-in Linux host still needs an end-to-end session.
-- **Steam beta.** The plugin's JavaScript checks pass on the stable and public beta UI bundles. These checks cover hook placement, syntax and guest-window routing. Live beta hosting and Millennium on macOS remain unverified.
+- **Linux.** On both x86-64 and ARM64, the helper launched a native test target with the matching stable and beta overlays. Both client libraries reached the Steam connection check in containers. A signed-in Linux desktop host still needs an end-to-end session.
+- **Steam beta.** On Apple Silicon, stable and public beta each loaded the overlay in a native app, created an invite and closed the group. Both channels passed the plugin checks for hook placement, syntax and guest-window routing. A connected beta guest and Millennium on macOS remain unverified.
 
 Run `remoteplayforever --diagnose-steam` with Steam running and signed in. Use the installed client library for that same build. A beta library connected to a stable desktop client caused a Steam IPC error and crashed the helper during testing.
+
+If Steam signs in but invitations never arrive, wait for the Library to finish loading. Check the last `SetLoginState` entry in Steam's `logs/steamui_login.txt`. If it stays at `WaitingForLibraryReady`, check that Steam can access any external libraries. Both Mac channels returned links once the Library reached `Success`.
 
 ## Build the helper
 
